@@ -1,0 +1,39 @@
+import EventItem from './EventItem.jsx';
+
+export default function Conversation({
+  items,
+  loading,
+  emptyStateDismissed,
+  canConfirm,
+  onDecide,
+  conversationRef,
+}) {
+  return (
+    <main
+      id="conversation"
+      className="conversation"
+      role="log"
+      aria-live="polite"
+      aria-busy={loading.visible ? 'true' : undefined}
+      ref={conversationRef}
+    >
+      {!emptyStateDismissed ? (
+        <div id="empty-state" className="empty-state">
+          <p>把任务交给 mako。</p>
+          <p className="muted">它会在工作区里读取、写入并执行需要你确认的动作。</p>
+        </div>
+      ) : null}
+
+      {items.map((item) => (
+        <EventItem key={item.id} item={item} canConfirm={canConfirm} onDecide={onDecide} />
+      ))}
+
+      {loading.visible ? (
+        <div className="event event-assistant loading" role="status" aria-live="polite">
+          <span className="loading-spinner" aria-hidden="true" />
+          <span>{loading.label}</span>
+        </div>
+      ) : null}
+    </main>
+  );
+}

@@ -1,0 +1,222 @@
+export const loadingLabels = Object.freeze({
+  running: '思考中…',
+  cancelling: '取消中…',
+  recovering: '恢复中…',
+});
+
+const HIDDEN_LOADING = Object.freeze({ visible: false, label: '' });
+
+export const initialConversationState = {
+  phase: 'starting',
+  items: [],
+  nextId: 1,
+  lastAssistantText: '',
+  loading: HIDDEN_LOADING,
+  fatalMessage: '',
+  emptyStateDismissed: false,
+};
+
+function loadingFor(phase) {
+  const label = loadingLabels[phase];
+  return label ? { visible: true, label } : HIDDEN_LOADING;
+}
+
+function appendItem(state, item) {
+  const id = state.nextId;
+  return {
+    ...state,
+    items: [...state.items, { ...item, id }],
+    nextId: id + 1,
+    emptyStateDismissed: true,
+  };
+}
+
+function appendAssistant(state, text) {
+  return {
+    ...appendItem(state, { kind: 'assistant', text }),
+    lastAssistantText: text,
+    loading: HIDDEN_LOADING,
+  };
+}
+
+function thinkingLoading(state) {
+  return state.loading.visible ? state.loading : loadingFor(state.phase);
+}
+
+function lockConfirmItems(items) {
+  return items.map((item) =>
+    item.kind === 'confirm' && !item.disabled ? { ...item, disabled: true } : item,
+  );
+}
+
+function replaceItem(items, index, item) {
+  const next = items.slice();
+  next[index] = item;
+  return next;
+}
+
+function text(value) {
+  return value === undefined || value === null ? '' : String(value);
+}
+
+function handleEvent(state, envelope) {
+  const event = envelope && envelope.event;
+  if (!event || !event.type) {
+    return appendItem(state, { kind: 'notice', message: '收到无法识别的事件' });
+  }
+
+  if (event.type === 'text') {
+    const text = event.text === undefined || event.text === null ? '' : String(event.text);
+    return appendAssistant(state, text);
+  }
+
+  if (event.type === 'action_request') {
+    const index = state.items.findIndex(
+      (item) =>
+        item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
+    );
+    if (index >= 0) {
+      const existing = state.items[index];
+      return {
+        ...state,
+        items: replaceItem(state.items, index, {
+          ...existing,
+          tool: text(event.tool),
+          args: event.args,
+        }),
+        loading: existing.kind === 'confirm' ? HIDDEN_LOADING : thinkingLoading(state),
+        emptyStateDismissed: true,
+      };
+    }
+    return {
+      ...appendItem(state, {
+        kind: 'action',
+        callId: event.call_id,
+        tool: text(event.tool),
+        args: event.args,
+      }),
+      loading: thinkingLoading(state),
+    };
+  }
+
+  if (event.type === 'need_confirm') {
+    const index = state.items.findIndex(
+      (item) =>
+        item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
+    );
+    if (index >= 0) {
+      const existing = state.items[index];
+      return {
+        ...state,
+        items: replaceItem(state.items, index, {
+          ...existing,
+          kind: 'confirm',
+          tool: text(event.tool),
+          args: event.args,
+          disabled: existing.disabled === true || state.phase !== 'running',
+        }),
+        loading: HIDDEN_LOADING,
+        emptyStateDismissed: true,
+      };
+    }
+    return {
+      ...appendItem(state, {
+        kind: 'confirm',
+        callId: event.call_id,
+        tool: text(event.tool),
+        args: event.args,
+        disabled: state.phase !== 'running',
+      }),
+      loading: HIDDEN_LOADING,
+    };
+  }
+
+  if (event.type === 'action_result') {
+    return {
+      ...appendItem(state, {
+        kind: 'result',
+        callId: event.call_id,
+        isError: Boolean(event.is_error),
+        summary: text(event.summary),
+      }),
+      loading: thinkingLoading(state),
+    };
+  }
+
+  if (event.type === 'done') {
+    const answer = typeof event.answer === 'string' ? event.answer : '';
+    let next = state;
+    if (answer && answer !== state.lastAssistantText) {
+      next = appendAssistant(next, answer);
+    }
+    return {
+      ...appendItem(next, { kind: 'done', turns: text(event.turns) }),
+      loading: HIDDEN_LOADING,
+    };
+  }
+
+  if (event.type === 'error') {
+    return {
+      ...appendItem(state, { kind: 'error', message: text(event.message) }),
+      loading: HIDDEN_LOADING,
+    };
+  }
+
+  return appendItem(state, { kind: 'notice', message: `未知事件类型: ${event.type}` });
+}
+
+export function conversationReducer(state, action) {
+  switch (action.type) {
+    case 'state': {
+      const phase = (action.state && action.state.phase) || 'starting';
+      const loading = loadingFor(phase);
+      return {
+        ...state,
+        phase,
+        items: phase === 'running' ? state.items : lockConfirmItems(state.items),
+        loading,
+        emptyStateDismissed: state.emptyStateDismissed || loading.visible,
+      };
+    }
+    case 'loading':
+      return {
+        ...state,
+        loading: { visible: true, label: action.label },
+        emptyStateDismissed: true,
+      };
+    case 'refresh-loading': {
+      const loading = loadingFor(state.phase);
+      return {
+        ...state,
+        loading,
+        emptyStateDismissed: state.emptyStateDismissed || loading.visible,
+      };
+    }
+    case 'hide-loading':
+      return { ...state, loading: HIDDEN_LOADING };
+    case 'user':
+      return {
+        ...appendItem(state, { kind: 'user', text: action.text }),
+        lastAssistantText: '',
+        loading: HIDDEN_LOADING,
+      };
+    case 'event':
+      return handleEvent(state, action.envelope);
+    case 'notice': {
+      const message = text(action.message);
+      const next = appendItem(state, { kind: 'notice', message });
+      return state.phase === 'fatal' ? { ...next, fatalMessage: message } : next;
+    }
+    case 'decide':
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.kind === 'confirm' && item.callId === action.callId
+            ? { ...item, disabled: true }
+            : item,
+        ),
+      };
+    default:
+      return state;
+  }
+}

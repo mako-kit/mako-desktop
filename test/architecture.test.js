@@ -1,0 +1,165 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+
+function read(...parts) {
+  return fs.readFileSync(path.join(root, ...parts), 'utf8');
+}
+
+function readTree(dir, extensions) {
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...readTree(full, extensions));
+    } else if (extensions.has(path.extname(entry.name))) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+function rendererSources() {
+  const dir = path.join(root, 'src', 'renderer');
+  return readTree(dir, new Set(['.js', '.jsx', '.mjs']))
+    .map((file) => fs.readFileSync(file, 'utf8'))
+    .join('\n');
+}
+
+test('renderer and preload never see the API key or C ABI', () => {
+  const sources = [
+    rendererSources(),
+    read('src', 'preload', 'index.js'),
+  ];
+  for (const source of sources) {
+    assert.equal(source.includes('MAKO_API_KEY'), false);
+    assert.equal(source.includes('api_key'), false);
+    assert.equal(source.includes('process.env'), false);
+    assert.equal(source.includes('koffi'), false);
+    assert.equal(source.includes('libmako_core'), false);
+  }
+  assert.equal(rendererSources().includes('require('), false);
+});
+
+test('only the binding module loads koffi and the core library', () => {
+  for (const file of [
+    'src/session.js',
+    'src/main/index.js',
+    'src/config.js',
+    'src/preload/index.js',
+  ]) {
+    const source = read(file);
+    assert.equal(source.includes("require('koffi')"), false, file);
+    assert.equal(source.includes('koffi.load'), false, file);
+  }
+  const binding = read('src', 'binding.js');
+  assert.ok(binding.includes("require('koffi')"));
+  assert.ok(binding.includes('koffi.load'));
+});
+
+test('the shell does not decide confirmations or build conversation history', () => {
+  const session = read('src', 'session.js');
+  assert.equal(session.includes('needs_confirm'), false);
+  assert.equal(session.includes('messages.push'), false);
+  assert.equal(session.includes('tool_calls'), false);
+  assert.equal(session.includes('system_prompt'), false);
+});
+
+test('the desktop process enforces one owner per taskdir', () => {
+  const main = read('src', 'main', 'index.js');
+  assert.ok(main.includes('app.requestSingleInstanceLock()'));
+  assert.ok(main.includes("app.on('second-instance'"));
+});
+
+test('the renderer follows the electron-vite entry layout', () => {
+  const pkg = JSON.parse(read('package.json'));
+  const main = read('src', 'main', 'index.js');
+  const config = read('electron.vite.config.mjs');
+
+  assert.equal(pkg.main, './out/main/index.js');
+  assert.ok(fs.existsSync(path.join(root, 'src', 'main', 'index.js')));
+  assert.ok(fs.existsSync(path.join(root, 'src', 'preload', 'index.js')));
+  assert.ok(fs.existsSync(path.join(root, 'src', 'renderer', 'index.html')));
+
+  assert.ok(main.includes("path.join(__dirname, '../preload/index.js')"));
+  assert.ok(main.includes('process.env.ELECTRON_RENDERER_URL'));
+  assert.ok(main.includes("path.join(__dirname, '../renderer/index.html')"));
+  assert.ok(config.includes('externalizeDepsPlugin'));
+  assert.ok(config.includes('@vitejs/plugin-react'));
+});
+
+test('preload keeps the seven-method window.mako contract', () => {
+  const preload = read('src', 'preload', 'index.js');
+  assert.equal((preload.match(/ipcRenderer\.invoke\(/g) || []).length, 5);
+  assert.equal((preload.match(/ipcRenderer\.send\(/g) || []).length, 1);
+  assert.equal((preload.match(/ipcRenderer\.on\(/g) || []).length, 1);
+  for (const channel of [
+    'mako:submit',
+    'mako:decide',
+    'mako:cancel',
+    'mako:resume',
+    'mako:state',
+    'mako:window-theme',
+    'mako:message',
+  ]) {
+    assert.ok(preload.includes(channel), channel);
+  }
+});
+
+test('markdown keeps sanitization and user messages stay plain text', () => {
+  const markdown = read('src', 'renderer', 'components', 'MarkdownBody.jsx');
+  const schema = read('src', 'renderer', 'lib', 'sanitize-schema.mjs');
+  const events = read('src', 'renderer', 'components', 'EventItem.jsx');
+  const allRenderer = rendererSources();
+
+  assert.match(markdown, /from 'react-markdown'/);
+  assert.match(markdown, /from 'remark-gfm'/);
+  assert.match(markdown, /from 'rehype-highlight'/);
+  assert.match(markdown, /from 'rehype-sanitize'/);
+  assert.match(markdown, /rehypePlugins=\{\[rehypeHighlight, \[rehypeSanitize, markdownSanitizeSchema\]\]\}/);
+  assert.equal(allRenderer.includes('dangerouslySetInnerHTML'), false);
+  assert.equal(allRenderer.includes('rehype-raw'), false);
+
+  assert.match(schema, /defaultSchema/);
+  assert.match(schema, /'img'/);
+  assert.match(schema, /'input'/);
+  assert.match(schema, /href: \['http', 'https', 'mailto'\]/);
+
+  const userBranch = events.match(/if \(item\.kind === 'user'\) \{([\s\S]*?)\n  \}/)[1];
+  assert.match(userBranch, /<div className="event-body">\{item\.text\}<\/div>/);
+  assert.equal(userBranch.includes('MarkdownBody'), false);
+});
+
+test('dev and production CSP stay separated', () => {
+  const config = read('electron.vite.config.mjs');
+  const dev = config.match(/const DEV_CSP = \[([\s\S]*?)\]\.join/)[1];
+  const prod = config.match(/const PROD_CSP = \[([\s\S]*?)\]\.join/)[1];
+  const html = read('src', 'renderer', 'index.html');
+
+  assert.match(dev, /unsafe-inline/);
+  assert.equal(prod.includes('unsafe-inline'), false);
+  assert.equal(prod.includes('unsafe-eval'), false);
+  assert.match(prod, /script-src 'self'/);
+  assert.match(prod, /style-src 'self'/);
+  assert.match(config, /context\.server \? DEV_CSP : PROD_CSP/);
+  assert.match(html, /<!-- CSP -->/);
+  assert.equal(html.includes('unsafe-inline'), false);
+});
+
+test('the custom title bar uses the official hidden-title-bar approach', () => {
+  const main = read('src', 'main', 'index.js');
+  const styles = read('src', 'renderer', 'styles.css');
+  const pkg = JSON.parse(read('package.json'));
+
+  assert.match(main, /titleBarStyle: 'hidden'/);
+  assert.match(styles, /\.titlebar[\s\S]*?-webkit-app-region: drag/);
+  assert.match(styles, /\.titlebar[\s\S]*?var\(--sidebar-bg\)/);
+  assert.match(styles, /\.titlebar[\s\S]*?var\(--bg\)/);
+  assert.equal(Boolean(pkg.dependencies['custom-electron-titlebar']), false);
+  assert.equal(Boolean(pkg.devDependencies['custom-electron-titlebar']), false);
+});

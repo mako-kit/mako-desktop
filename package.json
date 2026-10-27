@@ -1,0 +1,31 @@
+{
+  "name": "mako-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "mako desktop shell",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "test": "node --test test/*.test.js",
+    "test:unit": "node --test test/binding.test.js test/config.test.js test/session-flow.test.js test/session-lifecycle.test.js test/architecture.test.js test/renderer-state.test.js test/renderer-markdown.test.js",
+    "test:integration": "node --test test/integration.test.js",
+    "smoke": "node test/smoke.js"
+  },
+  "dependencies": {
+    "koffi": "^2.16.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "rehype-sanitize": "^6.0.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.1.2",
+    "electron": "^37.10.3",
+    "electron-vite": "^6.0.0",
+    "vite": "^8.3.5"
+  }
+}
