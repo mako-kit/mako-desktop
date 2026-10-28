@@ -124,7 +124,8 @@ function createWindow() {
   const macWindowOptions =
     process.platform === 'darwin'
       ? {
-          titleBarStyle: 'hidden',
+          titleBarStyle: 'hiddenInset',
+          trafficLightPosition: { x: 16, y: 16 },
         }
       : {};
   window = new BrowserWindow({

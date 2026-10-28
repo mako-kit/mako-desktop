@@ -125,16 +125,46 @@ select {
 }
 
 .titlebar {
+  display: flex;
+  align-items: center;
   grid-row: 1;
   grid-column: 1 / -1;
-  background: linear-gradient(
-    to right,
-    var(--sidebar-bg) 0,
-    var(--sidebar-bg) var(--sidebar-width),
-    var(--bg) var(--sidebar-width),
-    var(--bg) 100%
-  );
+  min-width: 0;
+  padding: 0 16px 0 82px;
+  background: var(--sidebar-bg);
   -webkit-app-region: drag;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.titlebar button,
+.titlebar input,
+.titlebar select,
+.titlebar-actions,
+[data-titlebar-interactive] {
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.titlebar-logo {
+  width: 18px;
+  height: 18px;
+}
+
+.titlebar-title {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar {
@@ -151,7 +181,6 @@ select {
   -webkit-user-select: none;
 }
 
-.sidebar-top,
 .sidebar-bottom {
   display: flex;
   flex: 0 0 auto;
@@ -160,11 +189,6 @@ select {
   width: 100%;
   padding: 10px 0;
   gap: 6px;
-}
-
-.sidebar-top {
-  background: var(--sidebar-bg);
-  -webkit-app-region: drag;
 }
 
 .sidebar-nav {
@@ -184,18 +208,9 @@ select {
   display: none;
 }
 
-.sidebar-brand {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  border-radius: 10px;
-  color: var(--text);
-}
-
 .brand-logo {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;

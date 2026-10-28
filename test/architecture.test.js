@@ -156,10 +156,12 @@ test('the custom title bar uses the official hidden-title-bar approach', () => {
   const styles = read('src', 'renderer', 'styles.css');
   const pkg = JSON.parse(read('package.json'));
 
-  assert.match(main, /titleBarStyle: 'hidden'/);
+  assert.match(main, /titleBarStyle: 'hiddenInset'/);
+  assert.match(main, /trafficLightPosition: \{ x: 16, y: 16 \}/);
   assert.match(styles, /\.titlebar[\s\S]*?-webkit-app-region: drag/);
-  assert.match(styles, /\.titlebar[\s\S]*?var\(--sidebar-bg\)/);
-  assert.match(styles, /\.titlebar[\s\S]*?var\(--bg\)/);
+  assert.match(styles, /\.titlebar[\s\S]*?-webkit-app-region: no-drag/);
+  assert.match(styles, /\.titlebar[\s\S]*?padding: 0 16px 0 82px/);
+  assert.match(styles, /\.titlebar[\s\S]*?background: var\(--sidebar-bg\)/);
   assert.equal(Boolean(pkg.dependencies['custom-electron-titlebar']), false);
   assert.equal(Boolean(pkg.devDependencies['custom-electron-titlebar']), false);
 });

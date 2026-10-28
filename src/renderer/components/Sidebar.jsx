@@ -1,11 +1,3 @@
-function BrandLogo() {
-  return (
-    <svg className="brand-logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M4.5 18V6.5L12 13l7.5-6.5V18" />
-    </svg>
-  );
-}
-
 function SettingsIcon() {
   return (
     <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -28,12 +20,6 @@ export default function Sidebar({
 }) {
   return (
     <aside className="sidebar" aria-label="mako 导航">
-      <div className="sidebar-top">
-        <div className="sidebar-brand" role="img" aria-label="mako">
-          <BrandLogo />
-        </div>
-      </div>
-
       <nav id="agent-nav" className="sidebar-nav" aria-label="Agent 导航" />
 
       <div className="sidebar-bottom">
