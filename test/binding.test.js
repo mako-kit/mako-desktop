@@ -36,9 +36,10 @@ test('surfaces synchronous C ABI errors through mako_last_error', () => {
   );
 });
 
-test('exposes every symbol from mako_core.h', () => {
+test('exposes all 20 v8 symbols from mako_core.h', () => {
   const binding = createBinding();
   const expected = [
+    // v3 的 13 个
     'engineCreate',
     'load',
     'engineDestroy',
@@ -52,11 +53,88 @@ test('exposes every symbol from mako_core.h', () => {
     'cancel',
     'export',
     'lastError',
+    // v6/v8 新增 7 个
+    'submitInput',
+    'continueTaskInput',
+    'steer',
+    'enqueue',
+    'cancelQueued',
+    'queueSnapshot',
+    'nextRun',
   ];
+  assert.equal(expected.length, 20);
   for (const name of expected) {
     assert.equal(typeof binding[name], 'function', `${name} is missing`);
   }
   assert.equal(binding.EXPORT_ALL, 0xffffffffffffffffn);
+  assert.equal(binding.STEER_INJECTED, 0xffffffffffffffffn);
+  assert.equal(typeof binding.encodeImages, 'function');
+});
+
+test('encodeImages produces a 4-byte zero frame for an empty list', () => {
+  const { encodeImages } = require('../src/binding');
+  const frame = encodeImages([]);
+  assert.equal(frame.length, 4);
+  assert.equal(frame.readUInt32LE(0), 0);
+});
+
+test('encodeImages frames a path image as kind=0 with length-prefixed fields', () => {
+  const { encodeImages } = require('../src/binding');
+  const frame = encodeImages([{ kind: 'path', path: '/tmp/a.png', mime: '' }]);
+  // u32 count
+  assert.equal(frame.readUInt32LE(0), 1);
+  // u8 kind=0
+  assert.equal(frame.readUInt8(4), 0);
+  // u16 mime_len=0
+  assert.equal(frame.readUInt16LE(5), 0);
+  // u32 data_len = byte length of the path
+  assert.equal(frame.readUInt32LE(7), Buffer.byteLength('/tmp/a.png', 'utf8'));
+  assert.equal(frame.subarray(11).toString('utf8'), '/tmp/a.png');
+});
+
+test('submit_input with an empty frame drives a run just like submit', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-submit-input-'));
+  const binding = createBinding();
+  const config = JSON.stringify({
+    taskdir: path.join(temp, 'task'),
+    workspace_root: path.join(temp, 'workspace'),
+    base_url: 'http://127.0.0.1:1/v1',
+    model: 'fake',
+    model_timeout_ms: 1000,
+  });
+  const engine = binding.engineCreate(config);
+  try {
+    // 空图片帧应被文字入口接受（count=0），不因 image_support=false 在入口被拒。
+    const run = binding.submitInput(engine, 'hello with no images', []);
+    assert.ok(run, 'submit_input returned a run handle');
+    binding.runDestroy(run);
+  } finally {
+    binding.engineDestroy(engine);
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('the input queue snapshot is empty and cancel_queued is a no-op when nothing is queued', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-queue-'));
+  const binding = createBinding();
+  const engine = binding.engineCreate(
+    JSON.stringify({
+      taskdir: path.join(temp, 'task'),
+      workspace_root: path.join(temp, 'workspace'),
+      base_url: 'http://127.0.0.1:1/v1',
+      model: 'fake',
+    }),
+  );
+  try {
+    assert.deepEqual(binding.queueSnapshot(engine), []);
+    // 取消一个不存在的 id 不是错误，返回 false（没有待执行项被移除）。
+    assert.equal(binding.cancelQueued(engine, 999n), false);
+    // 没有 run 在飞且无队列时，next_run 返回 null（POLL_EMPTY 语义）。
+    assert.equal(binding.nextRun(engine), null);
+  } finally {
+    binding.engineDestroy(engine);
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test('poll, export, and load round-trip through length-prefixed buffers', async () => {

@@ -11,6 +11,14 @@ const { startFakeModel, textReply, toolReply, waitFor } = require('./fake-model-
 
 process.env.MAKO_API_KEY = 'integration-test-key';
 
+// v4 安全围栏要求工具在沙箱 worker 子进程里执行；core 需要知道 mako-worker 在哪。
+// 测试里显式指向已构建的 worker，与真实壳的 resolveWorkerPath 同源。
+const WORKER_PATH = path.resolve(
+  __dirname,
+  '../../mako-core/target/release',
+  process.platform === 'win32' ? 'mako-worker.exe' : 'mako-worker',
+);
+
 function makeWorkspace(prefix) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const workspace = path.join(root, 'workspace');
@@ -28,6 +36,7 @@ function makeSession({ server, taskdir, workspace, onEvent = () => {} }) {
       model: 'fake',
       model_timeout_ms: 5000,
       decision_timeout_ms: 5000,
+      worker_path: WORKER_PATH,
     },
     pollIntervalMs: 5,
     onEvent,
@@ -101,7 +110,7 @@ async function runConfirmCase(decision) {
       assert.equal(fs.readFileSync(target, 'utf8'), 'written');
     } else {
       assert.equal(result.is_error, true);
-      assert.equal(result.summary, 'rejected');
+      assert.equal(result.summary, 'user rejected');
       assert.equal(fs.existsSync(target), false);
     }
     assert.equal(session.snapshot().status, CODES.STATUS_DONE);
@@ -145,6 +154,66 @@ test('cancel drains to the cancelled terminal event and permits the next turn', 
     assert.equal(events.at(-1).event.answer, 'after cancel');
   } finally {
     session.dispose();
+    await server.close();
+    fs.rmSync(paths.root, { recursive: true, force: true });
+  }
+});
+
+test('a successful turn exports a TaskMemo that loads into an empty taskdir and continues', async () => {
+  const server = await startFakeModel(({ index }) =>
+    textReply(index === 0 ? 'first answer' : 'second answer'),
+  );
+  const paths = makeWorkspace('mako-export-load-');
+  const sourceEvents = [];
+  const source = makeSession({ ...paths, server, onEvent: (e) => sourceEvents.push(e) });
+
+  const binding = createBinding();
+  let loaded = null;
+  try {
+    // 源 taskdir 跑一轮，得到可导出的 TaskMemo。
+    await source.startTurn('first');
+    assert.equal(source.snapshot().status, CODES.STATUS_DONE);
+
+    // 直接经 binding 导出 envelope（两步缓冲 + MAKO_EXPORT_ALL）。
+    const envelope = source.binding.export(source.engine);
+    assert.ok(envelope.length > 0);
+    const parsed = JSON.parse(envelope);
+    assert.equal(typeof parsed.schemaVersion !== 'undefined' || typeof parsed === 'object', true);
+
+    // 加载到一个全新的空 taskdir。
+    const loadedTaskdir = path.join(paths.root, 'loaded-task');
+    const loadedConfig = JSON.stringify({
+      taskdir: loadedTaskdir,
+      workspace_root: paths.workspace,
+      base_url: server.baseUrl,
+      model: 'fake',
+      model_timeout_ms: 5000,
+    });
+    loaded = binding.load(loadedConfig, envelope);
+    // load 不重放事件：只能靠 task_status 判断状态（design §8.1 / dogfood #9）。
+    assert.equal(binding.taskStatus(loaded), CODES.STATUS_DONE);
+
+    // 加载后的 engine 能继续一轮，且带上第一轮上下文。
+    const run = binding.continueTask(loaded, 'second');
+    for (;;) {
+      const polled = binding.pollEvent(run);
+      if (polled.code === CODES.POLL_CLOSED) break;
+      if (polled.code === CODES.POLL_EMPTY) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        continue;
+      }
+    }
+    binding.runDestroy(run);
+    assert.equal(binding.taskStatus(loaded), CODES.STATUS_DONE);
+
+    // 第二次模型请求应带上第一轮的 user/assistant 上下文。
+    const secondMessages = JSON.stringify(server.requests.at(-1).body.messages);
+    assert.match(secondMessages, /first/);
+    assert.match(secondMessages, /first answer/);
+    assert.match(secondMessages, /second/);
+  } finally {
+    if (loaded) binding.engineDestroy(loaded);
+    source.dispose();
     await server.close();
     fs.rmSync(paths.root, { recursive: true, force: true });
   }

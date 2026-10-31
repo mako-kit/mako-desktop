@@ -11,7 +11,8 @@
     "test": "node --test test/*.test.js",
     "test:unit": "node --test test/binding.test.js test/config.test.js test/session-flow.test.js test/session-lifecycle.test.js test/architecture.test.js test/renderer-state.test.js test/renderer-markdown.test.js",
     "test:integration": "node --test test/integration.test.js",
-    "smoke": "node test/smoke.js"
+    "smoke": "node test/smoke.js",
+    "evidence": "electron test/electron-evidence.js"
   },
   "dependencies": {
     "koffi": "^2.16.3",

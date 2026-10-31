@@ -4,6 +4,8 @@ const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 
+// mako-core v8 C ABI 的错误码 / poll 码 / 状态 / 决策常量。
+// 与 include/mako_core.h 一一对应；renderer/session 只认这些语义码，不认魔数。
 const CODES = Object.freeze({
   OK: 0,
   ERR_NULL_HANDLE: -1,
@@ -27,7 +29,10 @@ const CODES = Object.freeze({
   DECISION_APPROVE: 1,
 });
 
+// 哨兵常量：header 里是 UINT64_MAX。koffi 的 uint64_t 入参用 BigInt 传。
 const EXPORT_ALL = 0xffffffffffffffffn;
+// mako_steer 的 out_queued_id == STEER_INJECTED 表示消息进了活动 run（而非被降级入队）。
+const STEER_INJECTED = 0xffffffffffffffffn;
 
 function defaultLibraryPath() {
   if (process.env.MAKO_CORE_LIB) {
@@ -80,12 +85,46 @@ function declareTypes(koffi) {
   const types = {
     enginePtr,
     runPtr,
+    // 二级指针作为 out 参数：core 写回 opaque handle。
     engineOut: koffi.out(koffi.pointer(engine, 2)),
     runOut: koffi.out(koffi.pointer(run, 2)),
     sizeOut: koffi.out(koffi.pointer('size_t')),
+    u64Out: koffi.out(koffi.pointer('uint64_t')),
+    i32Out: koffi.out(koffi.pointer('int32_t')),
   };
   typeCache.set(koffi, types);
   return types;
+}
+
+// v8 图片帧编码器（design §3.3 / header v8 framing）：
+//   u32 count (LE)
+//   repeat: u8 kind | u16 mime_len (LE) | mime | u32 data_len (LE) | data
+// 空数组 → 4 字节全零帧。本轮只接空帧（接通文字入口），不接图片 UI。
+function encodeImages(images = []) {
+  if (!Array.isArray(images)) {
+    throw new Error('images must be an array');
+  }
+  if (images.length === 0) {
+    return Buffer.alloc(4); // count = 0
+  }
+  const parts = [];
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(images.length, 0);
+  parts.push(header);
+  for (const image of images) {
+    const kind = image.kind === 'inline' ? 1 : 0;
+    const mime = Buffer.from(image.mime || '', 'utf8');
+    const data =
+      kind === 1
+        ? Buffer.from(image.data || '', 'utf8') // inline: base64 文本字节
+        : Buffer.from(image.path || '', 'utf8'); // path: UTF-8 路径
+    const meta = Buffer.alloc(1 + 2 + 4);
+    meta.writeUInt8(kind, 0);
+    meta.writeUInt16LE(mime.length, 1);
+    meta.writeUInt32LE(data.length, 3);
+    parts.push(meta, mime, data);
+  }
+  return Buffer.concat(parts);
 }
 
 function createBinding(options = {}) {
@@ -95,6 +134,7 @@ function createBinding(options = {}) {
   const types = declareTypes(koffi);
   const fn = (name, result, args) => library.func(name, result, args);
 
+  // 全部 20 个 mako_* 函数声明（v3 的 13 个 + v6/v8 新增 7 个）。
   const api = {
     engineCreate: fn('mako_engine_create', 'int32_t', ['const uint8_t *', 'size_t', types.engineOut]),
     load: fn('mako_load', 'int32_t', [
@@ -118,6 +158,22 @@ function createBinding(options = {}) {
       'size_t',
       types.runOut,
     ]),
+    submitInput: fn('mako_submit_input', 'int32_t', [
+      types.enginePtr,
+      'const uint8_t *',
+      'size_t',
+      'const uint8_t *',
+      'size_t',
+      types.runOut,
+    ]),
+    continueTaskInput: fn('mako_continue_task_input', 'int32_t', [
+      types.enginePtr,
+      'const uint8_t *',
+      'size_t',
+      'const uint8_t *',
+      'size_t',
+      types.runOut,
+    ]),
     resume: fn('mako_resume', 'int32_t', [types.enginePtr, types.runOut]),
     taskStatus: fn('mako_task_status', 'int32_t', [types.enginePtr]),
     pollEvent: fn('mako_poll_event', 'int32_t', [
@@ -133,6 +189,30 @@ function createBinding(options = {}) {
       'int32_t',
     ]),
     cancel: fn('mako_cancel', 'int32_t', [types.runPtr]),
+    steer: fn('mako_steer', 'int32_t', [
+      types.runPtr,
+      'const uint8_t *',
+      'size_t',
+      types.u64Out,
+    ]),
+    enqueue: fn('mako_enqueue', 'int32_t', [
+      types.enginePtr,
+      'const uint8_t *',
+      'size_t',
+      types.u64Out,
+    ]),
+    cancelQueued: fn('mako_cancel_queued', 'int32_t', [
+      types.enginePtr,
+      'uint64_t',
+      types.i32Out,
+    ]),
+    queueSnapshot: fn('mako_queue_snapshot', 'int32_t', [
+      types.enginePtr,
+      'uint8_t *',
+      'size_t',
+      types.sizeOut,
+    ]),
+    nextRun: fn('mako_next_run', 'int32_t', [types.enginePtr, types.runOut]),
     export: fn('mako_export', 'int32_t', [
       types.enginePtr,
       'uint64_t',
@@ -147,6 +227,7 @@ function createBinding(options = {}) {
     ]),
   };
 
+  // 同线程立即读取最近一次同步错误。无 handle，但必须与失败调用同线程（header 约束）。
   function readLastError() {
     const outLen = [0];
     let code = api.lastError(null, 0, outLen);
@@ -171,16 +252,15 @@ function createBinding(options = {}) {
     }
   }
 
-  function callWithOutBuffer(fn, leadingArgs, tooSmallCode, okCode) {
+  // 统一两步缓冲（design §3.2）：先查长度，再分配复制。
+  // tooSmallCode 区分两套："poll" 用 POLL_BUFFER_TOO_SMALL，其余用 ERR_BUFFER_TOO_SMALL。
+  function callWithOutBuffer(invoke, leadingArgs, tooSmallCode, okCode) {
     const outLen = [0];
-    let code = fn(...leadingArgs, null, 0, outLen);
+    let code = invoke(...leadingArgs, null, 0, outLen);
     if (code === tooSmallCode) {
       const buffer = Buffer.alloc(outLen[0]);
-      code = fn(...leadingArgs, buffer, buffer.length, outLen);
+      code = invoke(...leadingArgs, buffer, buffer.length, outLen);
       return { code, bytes: buffer.subarray(0, outLen[0]) };
-    }
-    if (code === okCode) {
-      return { code, bytes: Buffer.alloc(0) };
     }
     return { code, bytes: Buffer.alloc(0) };
   }
@@ -197,10 +277,24 @@ function createBinding(options = {}) {
     return out[0];
   }
 
+  // 提交带图片入口的公共实现：submit_input / continue_task_input 共用。
+  function submitWithImages(operation, invoke, engine, goal, images) {
+    const goalBytes = utf8(goal);
+    const frame = encodeImages(images);
+    const out = [null];
+    return createdHandle(
+      operation,
+      invoke(engine, goalBytes, goalBytes.length, frame, frame.length, out),
+      out,
+    );
+  }
+
   return Object.freeze({
     CODES,
     EXPORT_ALL,
+    STEER_INJECTED,
     libraryPath,
+    encodeImages,
 
     engineCreate(configJson) {
       const config = utf8(configJson);
@@ -243,6 +337,20 @@ function createBinding(options = {}) {
       );
     },
 
+    submitInput(engine, goal, images = []) {
+      return submitWithImages('mako_submit_input', api.submitInput, engine, goal, images);
+    },
+
+    continueTaskInput(engine, goal, images = []) {
+      return submitWithImages(
+        'mako_continue_task_input',
+        api.continueTaskInput,
+        engine,
+        goal,
+        images,
+      );
+    },
+
     resume(engine) {
       const out = [null];
       return createdHandle('mako_resume', api.resume(engine, out), out);
@@ -278,6 +386,61 @@ function createBinding(options = {}) {
       expectOk('mako_cancel', api.cancel(run));
     },
 
+    // v6 steering：注入 run。返回 queuedId（BigInt）；== STEER_INJECTED 表示进了活动 run，
+    // 否则是被降级后的队列 item id。
+    steer(run, text) {
+      const bytes = utf8(text);
+      const out = [0n];
+      expectOk('mako_steer', api.steer(run, bytes, bytes.length, out));
+      return out[0];
+    },
+
+    // v6 入队：返回队列 item id（BigInt），供 cancelQueued 用。
+    enqueue(engine, goal) {
+      const bytes = utf8(goal);
+      const out = [0n];
+      expectOk('mako_enqueue', api.enqueue(engine, bytes, bytes.length, out));
+      return out[0];
+    },
+
+    // v6 取消入队项：id 为 BigInt；返回 true 表示确实移除了待执行项。
+    cancelQueued(engine, id) {
+      const out = [0];
+      expectOk('mako_cancel_queued', api.cancelQueued(engine, BigInt(id), out));
+      return out[0] === 1;
+    },
+
+    // v6 队列快照：两步缓冲，返回解析后的 [{id, goal}] 数组（head first）。
+    queueSnapshot(engine) {
+      const result = callWithOutBuffer(
+        api.queueSnapshot,
+        [engine],
+        CODES.ERR_BUFFER_TOO_SMALL,
+        CODES.OK,
+      );
+      expectOk('mako_queue_snapshot', result.code);
+      const text = result.bytes.toString('utf8');
+      return text ? JSON.parse(text) : [];
+    },
+
+    // v6 取下一个自动起的 run：POLL_OK → run；POLL_EMPTY → null；其余负码走错误翻译。
+    // 注意：这里是 poll 码语义，不是普通 MAKO_OK。
+    nextRun(engine) {
+      const out = [null];
+      const code = api.nextRun(engine, out);
+      if (code === CODES.POLL_OK) {
+        if (!out[0]) {
+          throw new Error('mako_next_run returned POLL_OK with a null run');
+        }
+        return out[0];
+      }
+      if (code === CODES.POLL_EMPTY) {
+        return null;
+      }
+      throwCode('mako_next_run', code);
+      return null;
+    },
+
     export(engine, uptoSeq = EXPORT_ALL) {
       const result = callWithOutBuffer(
         api.export,
@@ -296,6 +459,8 @@ function createBinding(options = {}) {
 module.exports = {
   CODES,
   EXPORT_ALL,
+  STEER_INJECTED,
   createBinding,
   defaultLibraryPath,
+  encodeImages,
 };
