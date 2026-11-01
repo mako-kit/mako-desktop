@@ -1,6 +1,6 @@
 # mako-desktop × mako-core v8 — 设计（design）
 
-> 对应 `requirements.md`。状态：**待总架构审核，放行前不实现。**
+> 对应 `requirements.md`。状态：**已实现并通过本轮验收（2026-11-01）。**
 > 一句话：**Electron 主进程是唯一持有 C ABI 句柄和 poll 循环的宿主线程；preload 只暴露固定 IPC；React renderer 只画事件和收集用户动作。core 负责一切推进与判定。**
 
 ## 1. 总体结构与线程模型
@@ -173,10 +173,8 @@ function throwCode(op, code) {
 const state = {
   engine: null,
   run: null,
-  phase: 'starting' | 'idle' | 'running' | 'waiting-confirm'
-       | 'cancelling' | 'recovering' | 'fatal' | 'needs-credential',
-  cancelRequested: false,
-  recoveryAttempts: 0,
+  phase: 'starting' | 'idle' | 'needs-resume' | 'running'
+       | 'cancelling' | 'recovering' | 'fatal',
 };
 ```
 
@@ -212,8 +210,6 @@ async function submit(text) {
 
   state.run = run;
   state.phase = 'running';
-  state.cancelRequested = false;
-  state.recoveryAttempts = 0;
   return drive(run);
 }
 ```
@@ -232,7 +228,7 @@ async function drive(run) {
     if (result.code === POLL_OK) {
       const envelope = result.event;
       if (isTerminalType(envelope.event.type)) sawTerminal = true;
-      sendToRenderer('mako:event', envelope);
+      this.onEvent(envelope);
       continue;
     }
 
@@ -279,7 +275,6 @@ function decide(callId, approve) {
 ```js
 function cancel() {
   if (!state.run) return;
-  state.cancelRequested = true;
   state.phase = 'cancelling';
   binding.cancel(state.run);
   // 不 return；drive 继续 poll 到 error/CLOSED。
@@ -287,28 +282,24 @@ function cancel() {
 ```
 
 - 取消不在 UI 里立即结束对话，必须等事件流收敛。
-- 收到 `error` 时，renderer 可依据 `cancelRequested` 显示取消文案；session 不匹配错误字符串。
+- 取消由 core 的 `error`（当前文案 `run cancelled`）和随后的 `POLL_CLOSED` 收敛；shell 不维护本地取消标记，不解析错误字符串决定生命周期，也不伪造取消事件。
 - 清理 run 后才能允许下一轮，否则 core 会报 `RunAlreadyActive`/状态错误。
 
 ### 4.7 poisoned 恢复
 
 ```js
 async function recoverPoisoned() {
-  if (state.recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
-    state.phase = 'fatal';
-    sendToRenderer('mako:fatal', { message: '任务异常终止，自动恢复失败' });
-    return;
-  }
-  state.recoveryAttempts += 1;
   state.phase = 'recovering';
 
-  destroyRunAndEngineInOrder();
+  // drive() 已经在异常 CLOSED 时 run_destroy，再按契约销毁 engine。
+  binding.engineDestroy(state.engine);
   state.engine = binding.engineCreate(configJson);
 
   if (binding.taskStatus(state.engine) === STATUS_RUNNING) {
     state.run = binding.resume(state.engine);
     state.phase = 'running';
-    await drive(state.run);
+    // 只允许自动恢复一次；恢复后的 run 再异常直接 fatal。
+    await executeRun(state.run, { allowRecovery: false });
     return;
   }
 
@@ -316,7 +307,7 @@ async function recoverPoisoned() {
 }
 ```
 
-恢复次数上限避免坏 journal 造成无限循环。恢复失败进入 fatal，用户可重启应用；不在 poisoned engine 上重试 submit/continue。
+自动恢复上限为一次，避免坏 journal 造成无限循环。恢复后的 run 再次异常 CLOSED 时进入 fatal，用户可重启应用；不在 poisoned engine 上重试 submit/continue。
 
 ## 5. 事件 → UI 模型
 
@@ -367,19 +358,19 @@ renderer 的 conversation reducer 接收 `EventEnvelope`，只维护展示结构
 保持现有 `window.mako` 契约的语义，不因本次 ABI 接入破坏 renderer 结构：
 
 ```text
-renderer → main
-  getState()
-  submit(text)
-  decide(callId, approve)
-  cancel()
-  retry() / recover()        // 若现有 UI 已有入口则复用
-  getConfig() / saveConfig(nonSensitivePatch)
+renderer → main（preload 暴露七个方法）
+  getState()                  → invoke mako:state
+  submit(text)                → invoke mako:submit
+  decide(callId, decision)    → invoke mako:decide
+  cancel()                    → invoke mako:cancel
+  resume()                    → invoke mako:resume
+  setWindowTheme(theme)       → send   mako:window-theme
+  onMessage(callback)         → on     mako:message
 
-main → renderer
-  state(phase, status)
-  event(EventEnvelope)
-  notice(message)
-  fatal(message)
+main → renderer（统一走 mako:message）
+  { type: 'state', phase, status }
+  { type: 'event', envelope }
+  { type: 'notice', message }
 ```
 
 新增要求：
@@ -400,13 +391,14 @@ main → renderer
 
 允许字段：`base_url`、`model`、`taskdir`、`workspace`。
 
-`MAKO_API_KEY` 不参与配置文件合并、不持久化、不在设置页显示。缺 key 时进入 `needs-credential`，提示用户从启动环境注入。
+`MAKO_API_KEY` 不参与配置文件合并、不持久化、不在设置页显示。缺 key 时进入 `fatal`，提示用户从启动环境注入。
 
-### 7.2 D1 处置
+### 7.2 D1 处置（已落地）
 
-- 在总架构裁决前，不合并现有 `credential-store.js` / `ConfigPage` 密钥持久化路径。
-- 若批准移除：配置页只保留 `base_url` / `model` 等非敏感字段；删除 `safeStorage`、`storedApiKey`、`MAKO_API_KEY` 回写 env 的路径及相关测试。
-- 若批准保留为独立能力：必须拆 spec，且本 spec 的验收只走 env，不依赖持久化。
+- 采用 env-only：`MAKO_API_KEY` 只从进程环境读取；
+- config 中出现 `api_key` 直接报错，避免把密钥当普通配置；
+- 删除 `safeStorage` / 持久化凭证 / 设置页密钥输入路径；
+- 主进程不回写 `process.env.MAKO_API_KEY`，不把 key 放进 core config JSON、renderer、preload 或日志。
 
 ### 7.3 fake server 与真实模型
 
@@ -487,7 +479,7 @@ main → renderer
 | 1 | Host Protocol 有 model/tool/授权注入，C ABI 无对应函数 | 宿主无法替换实现，只能靠 core 内置/model config | 用 core 内置实现跑最小闭环 | 否，但影响协议完整性 | core owner |
 | 2 | 无 pause | 不能实现真正暂停 | 不提供暂停按钮 | 否 | core owner |
 | 3 | 无独立授权事件 | 只能通过 need_confirm/decide | UI 合并确认卡 | 否 | core owner |
-| 4 | cancel 仅泛化 error | 宿主区分取消/失败弱 | 记录 cancelRequested，不解析字符串 | 否 | core owner |
+| 4 | cancel 仅泛化 error | 宿主区分取消/失败弱 | 不解析字符串；直接显示 core 文案，生命周期只认终态事件 | 否 | core owner |
 | 5 | next_run 使用 poll 码 | 通用 wrapper 易误判 | 单独分支 | 否 | core owner |
 | 6 | 两步缓冲分散在两套错误码 | 宿主重复封装 | `readOut` 统一 | 否 | core owner |
 | 7 | steer/export 哨兵 | 类型/值易误用 | 导出常量并测试 | 否 | core owner |

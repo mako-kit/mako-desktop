@@ -1,6 +1,6 @@
 # mako-desktop × mako-core v8 — 需求（requirements）
 
-> 状态：**待总架构审核。审核放行前不进入实现。**
+> 状态：**v8 首接已实现并通过本轮验收（2026-11-01）。**
 > 定位：mako-desktop 作为 mako-core C ABI 的第一个真实宿主（dogfood），接通「桌面壳 → C ABI → core → 模型/工具/审批 → 事件流 → 桌面 UI」的完整链路。
 > 上位依据：
 > - `xt-line/docs/工程准则.md`
@@ -57,23 +57,19 @@
 - 销毁序：`mako_run_destroy` → `mako_engine_destroy`。
 - 字符串入参均为 `(ptr, len)`，长度是 UTF-8 字节数，不依赖 NUL 终止。
 
-## 4. 阻断项 D1：密钥持久化与本轮硬约束冲突
+## 4. D1：密钥持久化（已裁决并落地）
 
-当前工作区存在一组**不属于本 spec、尚未提交**的配置/密钥改动，包括：
+裁决：采用 env-only 方案。
 
-- `src/credential-store.js` 使用 Electron `safeStorage` 将 API key 加密写入 `mako-credential.bin`；
-- `src/config.js` 支持 `storedApiKey` 兜底；
-- `src/main/index.js` 会把解密后的 key 写回 `process.env.MAKO_API_KEY`；
-- `ConfigPage.jsx` / `useConfig.js` 提供 key 输入、保存、清除。
+落地结果：
 
-这些改动即使落盘为密文，仍与本轮硬约束「模型接入的 key 走环境变量、不入 config、不持久化」冲突。
+- 工作区不存在 `credential-store.js`、`safeStorage`、`storedApiKey` 或设置页密钥输入；
+- `MAKO_API_KEY` 只由环境变量提供；`src/config.js` 遇到 config 中的 `api_key` 直接报错，错误信息不回显密钥；
+- 传给 core 的 `config_json` 只含 `taskdir`、`workspace_root`、`base_url`、`model`；
+- key 不写 config、不写磁盘、不进 renderer/preload、不进日志或证据；
+- 启动缺 key 时进入 `fatal` 并给出「请通过环境变量 MAKO_API_KEY 提供」的提示。
 
-**裁决要求（总架构）**：
-
-1. 推荐：本轮目录内移除 `safeStorage` 持久化与配置页密钥输入，key 只从 `MAKO_API_KEY` 读取。
-2. 或者：将密钥持久化拆成独立的、明确批准的新 spec，本 spec 不纳入、不提交这部分改动。
-
-**在 D1 裁决前：不修改、不暂存、不提交上述文件；不把现有实现当成已批准产物。**
+测试：`test/config.test.js` 覆盖 config 禁止 `api_key`、缺 key 和密钥不回显；`test/architecture.test.js` 覆盖 renderer/preload 不接触 key。
 
 ## 5. 功能需求
 
@@ -121,7 +117,7 @@
 4. `text` SHALL 作为正式的助手消息落 UI；`done.answer` 若与最近一条 `text` 相同，不得重复显示。
 5. `action_request` 与同一 `call_id` 的 `need_confirm` SHALL 合并为一张待确认卡；确认卡包含工具名、参数、批准/拒绝。不得显示两张同内容卡。
 6. `action_result` SHALL 显示摘要与错误标记；不要求把完整 detail 当正文渲染。
-7. `error` SHALL 显示错误并结束本轮。取消场景下壳可依据本地 `cancelRequested` 标记显示为「已取消」，但不得依赖匹配错误字符串来决定生命周期。
+7. `error` SHALL 显示 core 返回的错误并结束本轮。取消以 core 的 `error` + `POLL_CLOSED` 收敛；壳不维护本地 `cancelRequested`，不解析错误字符串决定生命周期，也不伪造取消事件。当前 UI 直接显示 core 的 `run cancelled`。
 8. 事件渲染 SHALL 保持到达顺序；对话流是事件的可视化，不是第二份状态机。
 
 ### R3. 审批
@@ -240,13 +236,13 @@
 - 全部测试与构建绿。
 - dogfood 问题清单完成。
 - 本地 commit 固化；**严禁 push**。
-- D1 未裁决前，不提交 credential-store 相关改动。
+- D1 已按 env-only 落地；提交前确认无 credential-store、`api_key` 配置或密钥文件。
 
-## 8. 审核放行条件
+## 8. 审核结论（已执行）
 
-总架构需明确：
+1. 批准本 spec 的边界与最小闭环定义；
+2. D1 采用 env-only：移除密钥持久化路径；
+3. 使用现有 koffi/React 栈，不新增依赖；
+4. 接受「v8 ABI 完整绑定，但队列/steering/图片只做绑定与基础测试，不做产品 UI」的本轮范围。
 
-1. 是否批准本 spec 的边界与最小闭环定义；
-2. D1 的裁决（移除持久化路径，或拆独立 spec）；
-3. 是否允许使用现有 koffi/React 栈直接实现（不新增依赖）；
-4. 是否接受「v8 ABI 完整绑定，但队列/steering/图片只做绑定与基础测试，不做产品 UI」的本轮范围。
+实现与本轮验收结果见 `tasks.md`、`docs/交换区-不提交/evidence-run.log` 和 `docs/交换区-不提交/dogfood-反馈-v8.md`。
