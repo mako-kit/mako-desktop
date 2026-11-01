@@ -10,6 +10,7 @@ let window = null;
 let session = null;
 let bootError = null;
 let rendererReady = false;
+let shuttingDown = false;
 const pendingMessages = [];
 const sidebarBackground = Object.freeze({
   dark: '#0e0e0e',
@@ -43,7 +44,6 @@ function boot() {
   try {
     const loaded = loadConfig({ userDataDir: app.getPath('userData') });
     requireApiKey(loaded.apiKey);
-    process.env.MAKO_API_KEY = loaded.apiKey;
     const config = toCoreConfig(loaded.config);
     const binding = createBinding();
     session = new Session({
@@ -186,6 +186,21 @@ function showWindow() {
   }
 }
 
+function quitAfterCleanup() {
+  const current = session;
+  session = null;
+  if (!current) {
+    app.quit();
+    return;
+  }
+  current
+    .shutdown()
+    .catch((err) => {
+      console.error('shutdown failed:', err.message);
+    })
+    .finally(() => app.quit());
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -196,6 +211,15 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     boot();
     app.on('activate', showWindow);
+  });
+
+  app.on('before-quit', (event) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    event.preventDefault();
+    quitAfterCleanup();
   });
 
   app.on('window-all-closed', () => {

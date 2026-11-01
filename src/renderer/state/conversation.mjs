@@ -5,12 +5,14 @@ export const loadingLabels = Object.freeze({
 });
 
 const HIDDEN_LOADING = Object.freeze({ visible: false, label: '' });
+const EMPTY_STREAMING = Object.freeze({ runId: null, text: '' });
 
 export const initialConversationState = {
   phase: 'starting',
   items: [],
   nextId: 1,
   lastAssistantText: '',
+  streaming: EMPTY_STREAMING,
   loading: HIDDEN_LOADING,
   fatalMessage: '',
   emptyStateDismissed: false,
@@ -59,15 +61,41 @@ function text(value) {
   return value === undefined || value === null ? '' : String(value);
 }
 
+function clearStreaming(state) {
+  if (state.streaming.runId === null && state.streaming.text === '') {
+    return state;
+  }
+  return { ...state, streaming: EMPTY_STREAMING };
+}
+
 function handleEvent(state, envelope) {
   const event = envelope && envelope.event;
   if (!event || !event.type) {
     return appendItem(state, { kind: 'notice', message: '收到无法识别的事件' });
   }
 
+  if (event.type === 'text_delta') {
+    const runId = envelope.run_id ?? state.streaming.runId;
+    const previous = runId === state.streaming.runId ? state.streaming.text : '';
+    return {
+      ...state,
+      streaming: { runId, text: previous + text(event.text) },
+      loading: HIDDEN_LOADING,
+      emptyStateDismissed: true,
+    };
+  }
+
+  if (event.type === 'stream_reset') {
+    return {
+      ...state,
+      streaming: { runId: envelope.run_id ?? state.streaming.runId, text: '' },
+      loading: thinkingLoading(state),
+    };
+  }
+
   if (event.type === 'text') {
     const text = event.text === undefined || event.text === null ? '' : String(event.text);
-    return appendAssistant(state, text);
+    return clearStreaming(appendAssistant(state, text));
   }
 
   if (event.type === 'action_request') {
@@ -150,14 +178,14 @@ function handleEvent(state, envelope) {
       next = appendAssistant(next, answer);
     }
     return {
-      ...appendItem(next, { kind: 'done', turns: text(event.turns) }),
+      ...clearStreaming(appendItem(next, { kind: 'done', turns: text(event.turns) })),
       loading: HIDDEN_LOADING,
     };
   }
 
   if (event.type === 'error') {
     return {
-      ...appendItem(state, { kind: 'error', message: text(event.message) }),
+      ...clearStreaming(appendItem(state, { kind: 'error', message: text(event.message) })),
       loading: HIDDEN_LOADING,
     };
   }
@@ -198,6 +226,7 @@ export function conversationReducer(state, action) {
       return {
         ...appendItem(state, { kind: 'user', text: action.text }),
         lastAssistantText: '',
+        streaming: EMPTY_STREAMING,
         loading: HIDDEN_LOADING,
       };
     case 'event':

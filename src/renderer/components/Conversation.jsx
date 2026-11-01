@@ -1,7 +1,9 @@
 import EventItem from './EventItem.jsx';
+import MarkdownBody from './MarkdownBody.jsx';
 
 export default function Conversation({
   items,
+  streaming,
   loading,
   emptyStateDismissed,
   canConfirm,
@@ -27,6 +29,13 @@ export default function Conversation({
       {items.map((item) => (
         <EventItem key={item.id} item={item} canConfirm={canConfirm} onDecide={onDecide} />
       ))}
+
+      {streaming.text ? (
+        <article className="event event-assistant streaming" aria-label="正在生成回复">
+          <MarkdownBody text={streaming.text} />
+          <span className="streaming-cursor" aria-hidden="true" />
+        </article>
+      ) : null}
 
       {loading.visible ? (
         <div className="event event-assistant loading" role="status" aria-live="polite">

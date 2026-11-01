@@ -86,6 +86,61 @@ test('done.answer is not duplicated after the same text event', () => {
   assert.equal(state.lastAssistantText, 'final answer');
 });
 
+test('text_delta accumulates a streaming preview and text promotes it once', () => {
+  let state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'text_delta', text: 'Hel' } } },
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'text_delta', text: 'lo' } } },
+  ]);
+  assert.equal(state.streaming.text, 'Hello');
+  assert.equal(state.loading.visible, false);
+  assert.deepEqual(state.items, []);
+
+  state = conversationReducer(
+    state,
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'text', text: 'Hello' } } },
+  );
+  assert.equal(state.streaming.text, '');
+  assert.deepEqual(
+    state.items.map((item) => [item.kind, item.text]),
+    [['assistant', 'Hello']],
+  );
+});
+
+test('stream_reset clears only the preview and keeps waiting visible', () => {
+  let state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'text_delta', text: 'partial' } } },
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'stream_reset' } } },
+  ]);
+  assert.equal(state.streaming.text, '');
+  assert.equal(state.loading.visible, true);
+  assert.deepEqual(state.items, []);
+});
+
+test('a new run does not inherit the previous streaming preview', () => {
+  let state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'text_delta', text: 'old' } } },
+    { type: 'event', envelope: { run_id: 'run-2', event: { type: 'text_delta', text: 'new' } } },
+  ]);
+  assert.deepEqual(state.streaming, { runId: 'run-2', text: 'new' });
+});
+
+test('done.answer drains the streaming preview without duplicating final text', () => {
+  let state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'text_delta', text: 'final' } } },
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'text', text: 'final' } } },
+    { type: 'event', envelope: { run_id: 'run-1', event: { type: 'done', answer: 'final', turns: 1 } } },
+  ]);
+  assert.equal(state.streaming.text, '');
+  assert.deepEqual(
+    state.items.map((item) => item.kind),
+    ['assistant', 'done'],
+  );
+});
+
 test('loading follows phase changes and the next event hides it', () => {
   let state = reduce([{ type: 'state', state: { phase: 'running' } }]);
   assert.equal(state.loading.visible, true);

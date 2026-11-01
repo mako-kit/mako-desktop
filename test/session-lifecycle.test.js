@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Session } = require('../src/session');
 const { CODES } = require('../src/binding');
+const { waitFor } = require('./fake-model-server');
 
 function envelope(type, body) {
   return Buffer.from(JSON.stringify({ run_id: 'run', seq: 1, event: { type, ...body } }));
@@ -246,4 +247,57 @@ test('an unrecoverable poll failure never destroys an engine with a live run', a
   assert.equal(session.dispose(), false);
   assert.deepEqual(calls, []);
   assert.match(notices.at(-1), /引擎不可用/);
+});
+
+test('shutdown cancels a live run, drains it, then destroys run and engine in order', async () => {
+  const calls = [];
+  const engine = { id: 1, status: CODES.STATUS_IDLE };
+  let cancelled = false;
+  let phase = 'empty';
+
+  const binding = {
+    engineCreate: () => engine,
+    taskStatus: () => engine.status,
+    submit() {
+      engine.status = CODES.STATUS_RUNNING;
+      return { id: 1 };
+    },
+    continueTask() {
+      throw new Error('must not continue');
+    },
+    cancel(run) {
+      calls.push(`cancel:${run.id}`);
+      cancelled = true;
+    },
+    pollEvent(run) {
+      if (cancelled && phase === 'empty') {
+        phase = 'error';
+        engine.status = CODES.STATUS_CANCELLED;
+        return { code: CODES.POLL_OK, bytes: envelope('error', { message: 'run cancelled' }) };
+      }
+      if (phase === 'error') {
+        phase = 'closed';
+        return { code: CODES.POLL_CLOSED, bytes: Buffer.alloc(0) };
+      }
+      return { code: CODES.POLL_EMPTY, bytes: Buffer.alloc(0) };
+    },
+    runDestroy(run) {
+      calls.push(`runDestroy:${run.id}`);
+    },
+    engineDestroy(current) {
+      calls.push(`engineDestroy:${current.id}`);
+    },
+  };
+
+  const session = new Session({ binding, configJson: '{}', pollIntervalMs: 1 });
+  session.open();
+  const turn = session.startTurn('long task');
+  await waitFor(() => session.snapshot().phase === 'running');
+
+  const released = await session.shutdown({ timeoutMs: 1000 });
+  await turn;
+
+  assert.equal(released, true);
+  assert.deepEqual(calls, ['cancel:1', 'runDestroy:1', 'engineDestroy:1']);
+  assert.equal(session.engine, null);
 });

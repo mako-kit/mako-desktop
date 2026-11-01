@@ -86,7 +86,8 @@ body {
 
 textarea,
 .event-body,
-.event-code {
+.event-code,
+.markdown-body {
   user-select: text;
   -webkit-user-select: text;
 }
@@ -306,6 +307,23 @@ select {
 
 .event-assistant .event-body {
   line-height: 1.7;
+}
+
+.streaming-cursor {
+  display: inline-block;
+  width: 0.48em;
+  height: 1.05em;
+  margin-left: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  vertical-align: -0.15em;
+  animation: streaming-cursor 900ms steps(1, end) infinite;
+}
+
+@keyframes streaming-cursor {
+  50% {
+    opacity: 0;
+  }
 }
 
 .event-label {
@@ -788,6 +806,10 @@ select:focus-visible {
   }
 
   .loading-spinner {
+    animation: none;
+  }
+
+  .streaming-cursor {
     animation: none;
   }
 }

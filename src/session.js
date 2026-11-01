@@ -115,6 +115,33 @@ class Session {
     return true;
   }
 
+  async shutdown({ timeoutMs = 2000 } = {}) {
+    if (this.activeRun) {
+      try {
+        this.cancel();
+      } catch (err) {
+        this.notice(`退出前取消失败: ${err.message}`);
+      }
+    }
+
+    const turn = this.turnPromise;
+    if (turn) {
+      await Promise.race([
+        turn.then(
+          () => {},
+          () => {},
+        ),
+        this.sleep(timeoutMs),
+      ]);
+    }
+
+    if (this.activeRun) {
+      this.notice('退出前仍有活动回合，未销毁 engine');
+      return false;
+    }
+    return this.dispose();
+  }
+
   dispose() {
     if (this.activeRun) {
       return false;

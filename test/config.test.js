@@ -79,13 +79,11 @@ test('reads config values, expands placeholders and tilde, and wins over env', (
   home.write({
     base_url: '${BASE_ENDPOINT}',
     model: 'config-model',
-    api_key: '${CONFIG_KEY}',
     taskdir: '~/.mako/task',
     workspace: '${WORKSPACE_PATH}',
   });
   const env = {
     MAKO_API_KEY: 'env-key',
-    CONFIG_KEY: 'config-key',
     BASE_ENDPOINT: 'https://config.example/v1',
     WORKSPACE_PATH: '/tmp/config-workspace',
     MAKO_BASE_URL: 'https://env.example/v1',
@@ -96,7 +94,7 @@ test('reads config values, expands placeholders and tilde, and wins over env', (
 
   try {
     const loaded = loadConfig({ userDataDir: '/tmp/user-data', env, homeDir: home.home });
-    assert.equal(loaded.apiKey, 'config-key');
+    assert.equal(loaded.apiKey, 'env-key');
     assert.equal(loaded.config.base_url, 'https://config.example/v1');
     assert.equal(loaded.config.model, 'config-model');
     assert.equal(loaded.config.taskdir, path.join(home.home, '.mako', 'task'));
@@ -127,7 +125,7 @@ test('falls back field by field when the config file omits a value', () => {
   }
 });
 
-test('rejects a missing api_key placeholder instead of silently falling back', () => {
+test('rejects api_key in the config file instead of accepting a secret source', () => {
   const home = makeHome();
   home.write({ api_key: '${MISSING_KEY}' });
   try {
@@ -138,7 +136,7 @@ test('rejects a missing api_key placeholder instead of silently falling back', (
           env: { MAKO_API_KEY: 'fallback-key' },
           homeDir: home.home,
         }),
-      /MISSING_KEY/,
+      /MAKO_API_KEY/,
     );
   } finally {
     fs.rmSync(home.root, { recursive: true, force: true });
@@ -153,7 +151,7 @@ test('rejects plaintext API keys without echoing the secret', () => {
     assert.throws(
       () => loadConfig({ userDataDir: '/tmp/user-data', env: {}, homeDir: home.home }),
       (err) => {
-        assert.match(err.message, /api_key/);
+        assert.match(err.message, /MAKO_API_KEY/);
         assert.equal(err.message.includes(secret), false);
         return true;
       },

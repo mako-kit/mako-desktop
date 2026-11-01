@@ -37,7 +37,7 @@ export default function App({ initialTheme }) {
   const actionPendingRef = useRef(false);
   const decidedRef = useRef(new Set());
 
-  const { phase, items, loading, fatalMessage, emptyStateDismissed } = state;
+  const { phase, items, streaming, loading, fatalMessage, emptyStateDismissed } = state;
   const busy = phase === 'running' || phase === 'cancelling' || phase === 'recovering';
   const fatal = phase === 'fatal';
   const canSubmit = !busy && !fatal && phase !== 'starting' && phase !== 'needs-resume';
@@ -91,7 +91,7 @@ export default function App({ initialTheme }) {
       node.scrollTop = node.scrollHeight;
     });
     return () => cancelAnimationFrame(frame);
-  }, [items.length, loading.visible, loading.label]);
+  }, [items.length, streaming.text, loading.visible, loading.label]);
 
   useEffect(() => {
     if (!settingsOpen) {
@@ -270,6 +270,7 @@ export default function App({ initialTheme }) {
           <div className="chat-column">
             <Conversation
               items={items}
+              streaming={streaming}
               loading={loading}
               emptyStateDismissed={emptyStateDismissed}
               canConfirm={phase === 'running'}

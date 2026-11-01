@@ -7,7 +7,6 @@ const path = require('node:path');
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MODEL = 'gpt-4o-mini';
 const CONFIG_RELATIVE_PATH = path.join('.mako', 'mako.config.json');
-const API_KEY_PLACEHOLDER = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 const ANY_PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 function defaultConfigPath(homeDir = os.homedir()) {
@@ -76,21 +75,10 @@ function choose(...values) {
 }
 
 function resolveApiKey(config, env) {
-  const value = stringField(config, 'api_key');
-  if (value.trim() === '') {
-    return env.MAKO_API_KEY ?? '';
+  if (Object.hasOwn(config, 'api_key')) {
+    throw new Error('config must not contain api_key; set MAKO_API_KEY in the environment');
   }
-
-  const match = value.match(API_KEY_PLACEHOLDER);
-  if (!match) {
-    throw new Error('config field api_key must be a ${ENV_VAR} placeholder or blank');
-  }
-  const name = match[1];
-  const apiKey = env[name];
-  if (typeof apiKey !== 'string' || apiKey.trim() === '') {
-    throw new Error(`config field api_key references unset environment variable ${name}`);
-  }
-  return apiKey;
+  return env.MAKO_API_KEY ?? '';
 }
 
 function loadConfig({
@@ -147,9 +135,7 @@ function toCoreConfig(config) {
 
 function requireApiKey(apiKey) {
   if (typeof apiKey !== 'string' || apiKey.trim() === '') {
-    throw new Error(
-      '缺少 API key；请设置 MAKO_API_KEY，或在 ~/.mako/mako.config.json 中使用 ${ENV_VAR} 占位',
-    );
+    throw new Error('缺少 API key；请通过环境变量 MAKO_API_KEY 提供');
   }
 }
 
