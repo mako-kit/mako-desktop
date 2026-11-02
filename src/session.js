@@ -372,8 +372,9 @@ class Session {
   }
 
   // 上一 run 的 POLL_CLOSED 与 core 自动起下一 run 之间有时间窗：此刻 next_run 可能仍是
-  // POLL_EMPTY。只要快照里还有待执行项、或 core 报告 RUNNING，就在有限时间内继续取；
-  // 否则那个 run 会无人 poll。时间窗由 core 决定，壳只等待、不推断（见 spec K8）。
+  // POLL_EMPTY，且快照已少一项、status 尚未变 RUNNING（实测）。只要还有“本会话提交过、
+  // 已离开快照但尚未驱动”的条目，或快照非空、或 RUNNING，就在有限时间内继续取；否则那个
+  // run 会无人 poll。时间窗由 core 决定，壳只等待（见 spec K8）。
   async awaitNextRun({ timeoutMs = 2000 } = {}) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
@@ -381,9 +382,20 @@ class Session {
       if (run) {
         return run;
       }
-      const pending = this.binding.queueSnapshot(this.engine).length > 0;
+      const snapshot = this.binding.queueSnapshot(this.engine).map((item) => String(item.id));
+      const pending = new Set(snapshot);
+      const taken = [...this.knownGoals.keys()].filter((key) => !pending.has(key));
       const running = this.binding.taskStatus(this.engine) === CODES.STATUS_RUNNING;
-      if ((!pending && !running) || Date.now() >= deadline) {
+      if (snapshot.length === 0 && taken.length === 0 && !running) {
+        return null;
+      }
+      if (Date.now() >= deadline) {
+        for (const key of taken) {
+          this.knownGoals.delete(key);
+        }
+        if (taken.length > 0) {
+          this.notice('排队的输入未能取得对应回合（core 未在预期时间内启动），已从列表移除');
+        }
         return null;
       }
       await this.sleep(this.pollIntervalMs);

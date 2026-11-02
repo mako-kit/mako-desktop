@@ -268,7 +268,11 @@ export default function App({ initialTheme }) {
     <div className="app-shell">
       <TitleBar
         sessionName={sessions.active ? sessions.active.name : ''}
-        statusText={taskStatusLabel(sessions.active?.status) || phaseLabels[phase] || ''}
+        statusText={
+          busy || phase === 'needs-resume' || fatal
+            ? phaseLabels[phase]
+            : taskStatusLabel(sessions.active?.status) || phaseLabels[phase] || ''
+        }
       />
       <Sidebar
         phase={phase}

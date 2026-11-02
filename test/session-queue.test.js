@@ -206,3 +206,29 @@ test('cancelling a missing queue item is reported as not removed', () => {
   const { session } = openSession(binding);
   assert.deepEqual(session.cancelQueued('99'), { ok: true, removed: false });
 });
+
+test('drainQueue keeps waiting while a submitted item has left the snapshot but its run is not ready yet', async () => {
+  const binding = scriptedBinding();
+  // 模拟 core 时间窗：队首已被取走（快照为空、status 非 RUNNING），前两次 next_run 仍为 EMPTY。
+  let emptyPolls = 2;
+  let taken = null;
+  binding.nextRun = () => {
+    if (!taken) {
+      taken = binding.state.queue.shift() || null;
+    }
+    if (!taken) return null;
+    if (emptyPolls > 0) {
+      emptyPolls -= 1;
+      return null;
+    }
+    const run = binding.makeRun(taken.goal);
+    taken = null;
+    return run;
+  };
+  const { session, started, notices } = openSession(binding);
+  const turn = session.startTurn('main');
+  session.enqueue('late follow up');
+  await turn;
+  assert.deepEqual(started, [{ source: 'queue', id: '1', goal: 'late follow up' }]);
+  assert.deepEqual(notices, []);
+});
