@@ -17,6 +17,7 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 class Session {
   constructor({
     binding,
+    engineCreate = null,
     config,
     configJson,
     onEvent = () => {},
@@ -24,6 +25,7 @@ class Session {
     onNotice = () => {},
     onQueue = () => {},
     onRunStarted = () => {},
+    onRunAccepted = () => {},
     pollIntervalMs = 25,
     sleep = defaultSleep,
   }) {
@@ -35,12 +37,14 @@ class Session {
     }
 
     this.binding = binding;
+    this.engineCreate = engineCreate || binding.engineCreate.bind(binding);
     this.configJson = configJson || JSON.stringify(config);
     this.onEvent = onEvent;
     this.onState = onState;
     this.onNotice = onNotice;
     this.onQueue = onQueue;
     this.onRunStarted = onRunStarted;
+    this.onRunAccepted = onRunAccepted;
     this.pollIntervalMs = pollIntervalMs;
     this.sleep = sleep;
 
@@ -58,7 +62,7 @@ class Session {
     if (this.engine) {
       return this.snapshot();
     }
-    const engine = this.binding.engineCreate(this.configJson);
+    const engine = this.engineCreate(this.configJson);
     try {
       this.status = this.binding.taskStatus(engine);
     } catch (err) {
@@ -299,6 +303,7 @@ class Session {
         this.notice(`无法从状态 ${status} 开始新回合`);
         return;
       }
+      this.onRunAccepted({ text: goal, hadImages: withImages });
       await this.executeRun(run);
       await this.drainQueue();
     } catch (err) {
@@ -527,7 +532,7 @@ class Session {
     this.notice('检测到后台回合异常结束，正在恢复任务');
 
     try {
-      this.engine = this.binding.engineCreate(this.configJson);
+      this.engine = this.engineCreate(this.configJson);
       this.status = this.binding.taskStatus(this.engine);
       if (this.status !== CODES.STATUS_RUNNING) {
         this.phase = 'idle';

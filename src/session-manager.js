@@ -13,6 +13,8 @@ class SessionManager {
     workerPath = null,
     post = () => {},
     createSession = (options) => new Session(options),
+    engineCreate = null,
+    onRunAccepted = () => {},
     pollIntervalMs,
   }) {
     if (!binding || !loaded || !registry) {
@@ -24,6 +26,8 @@ class SessionManager {
     this.workerPath = workerPath;
     this.post = post;
     this.createSession = createSession;
+    this.engineCreate = engineCreate;
+    this.onRunAccepted = onRunAccepted;
     this.pollIntervalMs = pollIntervalMs;
     this.session = null;
     this.activeId = null;
@@ -81,6 +85,7 @@ class SessionManager {
     }
     const session = this.createSession({
       binding: this.binding,
+      ...(this.engineCreate ? { engineCreate: this.engineCreate } : {}),
       config: this.configFor(entry),
       onEvent: (envelope) => this.post({ type: 'event', sessionId: entry.id, envelope }),
       onState: (state) => {
@@ -90,6 +95,12 @@ class SessionManager {
       onNotice: (message) => this.post({ type: 'notice', message }),
       onQueue: (items) => this.post({ type: 'queue', sessionId: entry.id, items }),
       onRunStarted: (info) => this.post({ type: 'run-started', sessionId: entry.id, ...info }),
+      onRunAccepted: (info) =>
+        this.onRunAccepted({
+          sessionId: entry.id,
+          text: info?.text,
+          hadImages: Boolean(info?.hadImages),
+        }),
       ...(this.pollIntervalMs ? { pollIntervalMs: this.pollIntervalMs } : {}),
     });
     this.session = session;

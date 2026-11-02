@@ -2,20 +2,27 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeImage,
+  nativeTheme,
+  shell,
+} = require('electron');
 const { createBinding } = require('../binding');
-const { describeCapabilities, setCapabilityEnabled } = require('../capabilities');
+const { describeCapabilities } = require('../capabilities');
+const { defaultConfigPath, loadConfig } = require('../config');
+const { createCredentials } = require('../credentials');
 const { IMAGE_EXTENSIONS, ImageTokens } = require('../images');
-const { loadConfig, requireApiKey } = require('../config');
+const { RuntimeController, RUNTIME_STATES } = require('../runtime');
 const { resolveCoreLibrary, resolveWorker, workerDiagnostic } = require('../runtime-paths');
 const { SessionManager } = require('../session-manager');
 const { SessionRegistry } = require('../session-registry');
 
 let window = null;
-let manager = null;
-let loadedConfig = null;
-let bootError = null;
-const diagnostics = [];
+let controller = null;
 const imageTokens = new ImageTokens();
 let rendererReady = false;
 let shuttingDown = false;
@@ -33,76 +40,61 @@ function post(message) {
   }
 }
 
-function postState(state) {
-  post({ type: 'state', ...state });
-}
-
-function postNotice(message) {
-  post({ type: 'notice', message });
-}
-
-function requireSession() {
-  if (!manager) {
-    throw new Error('engine is not ready');
+function safeNotice(err) {
+  const message = err && err.message ? err.message : String(err);
+  if (controller) {
+    controller.notice(message);
+  } else {
+    post({ type: 'notice', message });
   }
-  return manager.current();
 }
 
 function requireManager() {
+  const manager = controller?.getManager();
   if (!manager) {
     throw new Error('engine is not ready');
   }
   return manager;
 }
 
-function postDiagnostic(diagnostic) {
-  diagnostics.push(diagnostic);
-  post({ type: 'diagnostic', ...diagnostic });
+function requireSession() {
+  return requireManager().current();
 }
 
 function runtimeSearch() {
   return { resourcesPath: app.isPackaged ? process.resourcesPath : null };
 }
 
+function createRuntimeController() {
+  return new RuntimeController({
+    userDataDir: app.getPath('userData'),
+    configPath: defaultConfigPath(),
+    credentials: createCredentials(),
+    loadConfig,
+    createBinding,
+    SessionManager,
+    SessionRegistry,
+    resolveCoreLibrary,
+    resolveWorker,
+    workerDiagnostic,
+    emit: post,
+    runtimeSearch,
+  });
+}
+
 function boot() {
   try {
-    const userDataDir = app.getPath('userData');
-    const loaded = loadConfig({ userDataDir });
-    requireApiKey(loaded.apiKey);
-    loadedConfig = loaded;
-
-    const library = resolveCoreLibrary(runtimeSearch());
-    if (!library.path) {
-      throw new Error(`找不到 libmako_core；已尝试：${library.tried.join('、')}`);
-    }
-    const worker = resolveWorker(runtimeSearch());
-    console.log(`mako: core library ${library.path}`);
-    console.log(`mako: worker ${worker.path || '(not found)'}`);
-    const missingWorker = workerDiagnostic(worker);
-    if (missingWorker) {
-      postDiagnostic(missingWorker);
-    }
-
-    const binding = createBinding({ libraryPath: library.path });
-    const registry = new SessionRegistry({ userDataDir, defaultTaskdir: loaded.config.taskdir });
-    manager = new SessionManager({
-      binding,
-      loaded,
-      registry,
-      workerPath: worker.path,
-      post,
-    });
-    manager.boot();
+    controller.boot();
   } catch (err) {
-    if (manager) {
-      try {
-        manager.closeSession();
-      } catch (_cleanupError) {}
-      manager = null;
-    }
-    bootError = err.message;
-    postState({ phase: 'fatal', status: null });
-    postNotice(err.message);
+    const message = controller?.safe(err.message) || String(err.message);
+    post({
+      type: 'state',
+      phase: 'fatal',
+      runtimeState: RUNTIME_STATES.RUNTIME_FATAL,
+      runtimeStale: false,
+      startupIssue: { kind: RUNTIME_STATES.RUNTIME_FATAL, message },
+    });
+    post({ type: 'notice', message });
   }
 }
 
@@ -112,8 +104,8 @@ function handle(channel, action) {
       const result = await action(...args);
       return result && typeof result === 'object' && 'ok' in result ? result : { ok: true, ...result };
     } catch (err) {
-      postNotice(err.message);
-      return { ok: false, message: err.message };
+      safeNotice(err);
+      return { ok: false, message: controller?.safe(err.message) || String(err.message) };
     }
   });
 }
@@ -128,48 +120,31 @@ function registerIpc() {
     window.setBackgroundColor(backgroundColor);
   });
 
-  ipcMain.handle('mako:submit', (_event, text, imageTokenList) => {
-    try {
-      const images = imageTokens.take(imageTokenList);
-      requireSession().startTurn(text, images).catch((err) => postNotice(err.message));
-      return { ok: true };
-    } catch (err) {
-      postNotice(err.message);
-      return { ok: false, message: err.message };
+  handle('mako:submit', async (text, imageTokenList) => {
+    const runtime = controller.ensureRuntimeForSubmit();
+    if (!runtime.ok) {
+      return runtime;
     }
+    const session = requireSession();
+    const images = imageTokens.take(imageTokenList);
+    Promise.resolve(session.startTurn(text, images)).catch(safeNotice);
+    return { ok: true };
   });
 
-  ipcMain.handle('mako:decide', (_event, callId, decision) => {
-    try {
-      requireSession().decide(callId, decision);
-      return { ok: true };
-    } catch (err) {
-      postNotice(err.message);
-      return { ok: false, message: err.message };
-    }
+  handle('mako:decide', (callId, decision) => {
+    requireSession().decide(callId, decision);
+    return { ok: true };
+  });
+  handle('mako:cancel', () => {
+    requireSession().cancel();
+    return { ok: true };
+  });
+  handle('mako:resume', () => {
+    Promise.resolve(requireSession().resume()).catch(safeNotice);
+    return { ok: true };
   });
 
-  ipcMain.handle('mako:cancel', () => {
-    try {
-      requireSession().cancel();
-      return { ok: true };
-    } catch (err) {
-      postNotice(err.message);
-      return { ok: false, message: err.message };
-    }
-  });
-
-  ipcMain.handle('mako:resume', () => {
-    try {
-      requireSession().resume().catch((err) => postNotice(err.message));
-      return { ok: true };
-    } catch (err) {
-      postNotice(err.message);
-      return { ok: false, message: err.message };
-    }
-  });
-
-  ipcMain.handle('mako:state', () => (manager && manager.session ? manager.session.snapshot() : null));
+  ipcMain.handle('mako:state', () => controller.state());
 
   handle('mako:steer', (text) => {
     const result = requireSession().steer(text);
@@ -185,29 +160,28 @@ function registerIpc() {
   });
   handle('mako:capabilities-get', () => capabilitiesView());
   handle('mako:capabilities-set', (target, enabled) => {
-    if (!loadedConfig) {
-      return { ok: false, message: '配置未加载' };
-    }
-    setCapabilityEnabled(loadedConfig.configPath, target, enabled);
-    // 写回共享配置后重读，保证 core 拿到的就是文件里的状态（单一配置源）。
-    loadedConfig = loadConfig({ userDataDir: app.getPath('userData') });
-    const current = requireManager();
-    current.updateLoaded(loadedConfig);
-    const applied = current.reconfigure();
+    const result = controller.setCapabilityEnabled(target, enabled);
     post({ type: 'capabilities', ...capabilitiesView() });
-    return { ok: applied.ok !== false, applied: Boolean(applied.applied), message: applied.message };
+    return result;
   });
   handle('mako:sessions-list', () => requireManager().list());
   handle('mako:sessions-create', (name) => requireManager().create(name));
   handle('mako:sessions-activate', (id) => requireManager().activate(id));
   handle('mako:sessions-approval', (id, mode) => requireManager().setApprovalMode(id, mode));
+
+  handle('mako:model-access-get', () => controller.getModelAccess());
+  handle('mako:model-access-test', (payload) => controller.testModelAccess(payload));
+  handle('mako:model-access-save', (payload) => controller.saveModelAccess(payload));
+  handle('mako:model-access-retry', () => controller.retryModelAccess());
+  handle('mako:model-access-reveal', (target) => revealModelAccess(target));
 }
 
 function capabilitiesView() {
-  if (!loadedConfig) {
+  const loaded = controller?.getLoadedConfig();
+  if (!loaded) {
     return { ok: false, message: '配置未加载' };
   }
-  return describeCapabilities(loadedConfig.config);
+  return describeCapabilities(loaded.config);
 }
 
 function thumbnailFor(filePath) {
@@ -220,7 +194,8 @@ function thumbnailFor(filePath) {
 }
 
 async function pickImages() {
-  if (!loadedConfig || !loadedConfig.config.image_support) {
+  const loaded = controller?.getLoadedConfig();
+  if (!loaded || !loaded.config.image_support) {
     return { ok: false, message: '当前配置未开启图片输入：请在 ~/.mako/mako.config.json 设置 "image_support": true（模型需支持图片）' };
   }
   const result = await dialog.showOpenDialog(window, {
@@ -241,19 +216,22 @@ async function pickImages() {
   return { images };
 }
 
-function replayCurrentState() {
-  if (manager) {
-    const current = manager.session ? manager.session.snapshot() : { phase: 'fatal', status: null };
-    postState(current);
-    manager.publishSessions();
-  } else {
-    postState({ phase: 'fatal', status: null });
-    if (bootError) {
-      postNotice(bootError);
-    }
+async function revealModelAccess(target) {
+  const filePath = controller.revealTarget(target);
+  if (!filePath) {
+    return { ok: false, message: '未知的配置路径' };
   }
-  for (const diagnostic of diagnostics) {
-    post({ type: 'diagnostic', ...diagnostic });
+  if (fs.existsSync(filePath)) {
+    shell.showItemInFolder(filePath);
+    return { ok: true };
+  }
+  const error = await shell.openPath(path.dirname(filePath));
+  return error ? { ok: false, message: controller.safe(error) } : { ok: true };
+}
+
+function replayCurrentState() {
+  if (controller) {
+    controller.replay();
   }
 }
 
@@ -317,8 +295,8 @@ function showWindow() {
 }
 
 function quitAfterCleanup() {
-  const current = manager;
-  manager = null;
+  const current = controller;
+  controller = null;
   if (!current) {
     app.quit();
     return;
@@ -337,6 +315,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
 
   app.whenReady().then(() => {
+    controller = createRuntimeController();
     registerIpc();
     createWindow();
     boot();
