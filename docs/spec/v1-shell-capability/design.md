@@ -119,7 +119,7 @@ queueSnapshot()    → [{ id: string, goal }]   // id 转字符串，避免 u64 
 推送消息新增 `type`：`sessions`、`session-switched`、`queue`、`run-started`、`steer`、`diagnostic`、`capabilities`。
 
 ## 9. renderer
-- `App.jsx` 只做组合；新增 hooks：`useSessions`、`useQueue`、`useAttachments`、`useCapabilities`；组件：`SessionList`、`QueuePanel`、`AttachmentTray`、`CapabilitiesPanel`、`DiagnosticBanner`、`ApprovalModeSelect`。
+- `App.jsx` 只做组合；新增 hooks：`useSessions`、`useQueue`、`useAttachments`、`useCapabilities`、`useDiagnostics`、`usePopover`；组件：`SessionPanel`、`QueuePanel`、`AttachmentTray`、`CapabilitiesPanel`、`DiagnosticBanner`、`ApprovalModeSelect`。
 - reducer（`conversation.mjs`）新增：`session-switched`（清空 items，插入“历史暂不可显示”提示）、`run-started`（来自队列的用户气泡）、`steer`（三种去向）、`user` 支持 `images`、`decide` 记录决定类型、result 关联工具名。
 - Composer：运行中显示“插入”“排队”“停止”三个动作；Enter = 插入（运行中）/ 发送（空闲），⌘Enter = 排队。
 

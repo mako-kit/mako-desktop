@@ -12,7 +12,7 @@
 - [x] 1.2 `src/config.js` `toCoreConfig(loaded, { taskdir, approvalMode, workerPath })`（单一组装函数）+ 单测。
 - [x] 1.3 `src/session-manager.js`：boot / list / activate（活动回合拒绝）/ create / reconfigure（空闲即时、运行中延后）+ 单测（fake binding）。
 - [x] 1.4 main IPC `mako:sessions-*`；preload 合约扩展；architecture 测试同步。
-- [x] 1.5 renderer：`SessionList`（名称、当前会话状态标签、新建）；切换清空对话并显示“历史暂不可显示”。
+- [x] 1.5 renderer：`SessionPanel`（名称、当前会话状态标签、新建）；切换清空对话并显示“历史暂不可显示”。
 - [x] 1.6 集成：两会话各一轮，切回第一个继续一轮。
 
 ## M2 图片输入（R2）
