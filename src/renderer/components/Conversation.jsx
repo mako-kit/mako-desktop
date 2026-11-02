@@ -9,6 +9,8 @@ export default function Conversation({
   canConfirm,
   onDecide,
   conversationRef,
+  approvalModeLabel = '',
+  workerMissing = false,
 }) {
   return (
     <main
@@ -27,7 +29,14 @@ export default function Conversation({
       ) : null}
 
       {items.map((item) => (
-        <EventItem key={item.id} item={item} canConfirm={canConfirm} onDecide={onDecide} />
+        <EventItem
+          key={item.id}
+          item={item}
+          canConfirm={canConfirm}
+          onDecide={onDecide}
+          approvalModeLabel={approvalModeLabel}
+          workerMissing={workerMissing}
+        />
       ))}
 
       {streaming.text ? (

@@ -7,7 +7,7 @@ const { createBinding } = require('../binding');
 const { describeCapabilities } = require('../capabilities');
 const { IMAGE_EXTENSIONS, ImageTokens } = require('../images');
 const { loadConfig, requireApiKey } = require('../config');
-const { resolveCoreLibrary, resolveWorker } = require('../runtime-paths');
+const { resolveCoreLibrary, resolveWorker, workerDiagnostic } = require('../runtime-paths');
 const { SessionManager } = require('../session-manager');
 const { SessionRegistry } = require('../session-registry');
 
@@ -78,13 +78,9 @@ function boot() {
     const worker = resolveWorker(runtimeSearch());
     console.log(`mako: core library ${library.path}`);
     console.log(`mako: worker ${worker.path || '(not found)'}`);
-    if (!worker.path) {
-      postDiagnostic({
-        code: 'worker-missing',
-        level: 'warn',
-        message: '未找到 mako-worker，工具将无法执行。请设置 MAKO_WORKER_PATH，或重新构建 mako-core。',
-        tried: worker.tried,
-      });
+    const missingWorker = workerDiagnostic(worker);
+    if (missingWorker) {
+      postDiagnostic(missingWorker);
     }
 
     const binding = createBinding({ libraryPath: library.path });

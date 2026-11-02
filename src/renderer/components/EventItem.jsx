@@ -13,7 +13,22 @@ function EventLabel({ children }) {
   return <div className="event-label">{children}</div>;
 }
 
-export default function EventItem({ item, canConfirm, onDecide }) {
+const decisionLabels = { approve: '已批准', reject: '已拒绝' };
+
+function ArgsBlock({ args }) {
+  const text = formatArgs(args);
+  if (text.split('\n').length <= 12) {
+    return <pre className="event-code">{text}</pre>;
+  }
+  return (
+    <details className="event-args">
+      <summary>参数（{text.split('\n').length} 行，点击展开）</summary>
+      <pre className="event-code">{text}</pre>
+    </details>
+  );
+}
+
+export default function EventItem({ item, canConfirm, onDecide, approvalModeLabel = '', workerMissing = false }) {
   if (item.kind === 'user') {
     return (
       <article className="event event-user">
@@ -46,7 +61,7 @@ export default function EventItem({ item, canConfirm, onDecide }) {
       <article className="event event-action" data-call-id={item.callId}>
         <EventLabel>动作</EventLabel>
         <div className="event-title">{item.tool}</div>
-        <pre className="event-code">{formatArgs(item.args)}</pre>
+        <ArgsBlock args={item.args} />
       </article>
     );
   }
@@ -55,29 +70,38 @@ export default function EventItem({ item, canConfirm, onDecide }) {
     const disabled = item.disabled === true || !canConfirm;
     return (
       <article className="event event-confirm" data-call-id={item.callId}>
-        <EventLabel>需要确认</EventLabel>
+        <EventLabel>
+          需要确认{approvalModeLabel ? <span className="event-meta"> · 审批模式：{approvalModeLabel}</span> : null}
+        </EventLabel>
         <div className="event-title">{item.tool}</div>
-        <pre className="event-code">{formatArgs(item.args)}</pre>
-        <div className="confirm-actions">
-          <button
-            className="button primary"
-            type="button"
-            data-confirm="approve"
-            disabled={disabled}
-            onClick={() => onDecide(item.callId, 'approve')}
-          >
-            批准
-          </button>
-          <button
-            className="button danger"
-            type="button"
-            data-confirm="reject"
-            disabled={disabled}
-            onClick={() => onDecide(item.callId, 'reject')}
-          >
-            拒绝
-          </button>
-        </div>
+        <ArgsBlock args={item.args} />
+        <div className="event-meta">call_id：{item.callId}</div>
+        {item.decision ? (
+          <div className="confirm-decision" data-decision={item.decision}>
+            {decisionLabels[item.decision] || item.decision}
+          </div>
+        ) : (
+          <div className="confirm-actions">
+            <button
+              className="button primary"
+              type="button"
+              data-confirm="approve"
+              disabled={disabled}
+              onClick={() => onDecide(item.callId, 'approve')}
+            >
+              批准
+            </button>
+            <button
+              className="button danger"
+              type="button"
+              data-confirm="reject"
+              disabled={disabled}
+              onClick={() => onDecide(item.callId, 'reject')}
+            >
+              拒绝
+            </button>
+          </div>
+        )}
       </article>
     );
   }
@@ -85,9 +109,15 @@ export default function EventItem({ item, canConfirm, onDecide }) {
   if (item.kind === 'result') {
     const className = item.isError ? 'event event-result event-error' : 'event event-result';
     return (
-      <article className={className}>
-        <EventLabel>{item.isError ? '错误' : '结果'}</EventLabel>
+      <article className={className} data-call-id={item.callId} data-result={item.isError ? 'error' : 'ok'}>
+        <EventLabel>
+          {item.isError ? '执行失败' : '执行成功'}
+          {item.tool ? <span className="event-meta"> · {item.tool}</span> : null}
+        </EventLabel>
         <div className="event-body">{item.summary}</div>
+        {item.isError && workerMissing ? (
+          <div className="event-hint">可能原因：未找到 mako-worker（见顶部提示）</div>
+        ) : null}
       </article>
     );
   }

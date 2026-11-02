@@ -16,6 +16,7 @@ export default function Sidebar({
   themePreference,
   onThemeChange,
   sessionsSlot,
+  settingsExtra = null,
 }) {
   const themeSelectRef = useRef(null);
   const settings = usePopover({ focusRef: themeSelectRef });
@@ -65,6 +66,7 @@ export default function Sidebar({
               <option value="dark">深色</option>
             </select>
           </label>
+          {settingsExtra}
         </section>
       </div>
     </aside>

@@ -440,3 +440,80 @@ test('V1: steer that loses the terminal race is downgraded to a queue item id', 
     fs.rmSync(paths.root, { recursive: true, force: true });
   }
 });
+
+async function runWriteTurn(approvalMode) {
+  const server = await startFakeModel(({ index }) =>
+    index === 0
+      ? toolReply('call-mode', 'write_file', { path: 'mode.txt', content: approvalMode })
+      : textReply('written'),
+  );
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `mako-v1-mode-${approvalMode}-`));
+  const posts = [];
+  const { manager, registry, workspace } = makeManager({ server, root, posts });
+  try {
+    const result = manager.setApprovalMode(registry.activeId(), approvalMode);
+    assert.deepEqual(result, { ok: true, applied: true });
+    const session = manager.current();
+    const turn = session.startTurn('write the mode file');
+    const types = () => posts.filter((m) => m.type === 'event').map((m) => m.envelope.event.type);
+    await waitFor(() => types().includes('need_confirm') || types().includes('done'));
+    if (types().includes('need_confirm') && !types().includes('done')) {
+      session.decide('call-mode', 'approve');
+    }
+    await turn;
+    return { types: types(), written: fs.existsSync(path.join(workspace, 'mode.txt')) };
+  } finally {
+    manager.closeSession();
+    await server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('V1: full-access runs write_file without asking; on-request asks first', async () => {
+  const full = await runWriteTurn('full-access');
+  assert.equal(full.types.includes('need_confirm'), false);
+  assert.equal(full.written, true);
+
+  const onRequest = await runWriteTurn('on-request');
+  assert.equal(onRequest.types.includes('need_confirm'), true);
+  assert.equal(onRequest.written, true);
+});
+
+test('V1: without a reachable worker the tool fails as an error result, matching the startup diagnostic', async () => {
+  const { resolveWorker, workerDiagnostic } = require('../src/runtime-paths');
+  const worker = resolveWorker({ env: { MAKO_WORKER_PATH: '/nonexistent/mako-worker' }, devRoots: [], exists: fs.existsSync });
+  assert.equal(workerDiagnostic(worker).code, 'worker-missing');
+
+  const server = await startFakeModel(({ index }) =>
+    index === 0 ? toolReply('call-w', 'write_file', { path: 'y.txt', content: 'y' }) : textReply('done'),
+  );
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-v1-noworker-'));
+  const posts = [];
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.writeFileSync(path.join(workspace, 'x.txt'), 'x');
+  const session = new Session({
+    binding: createBinding(),
+    config: {
+      taskdir: path.join(root, 'task'),
+      workspace_root: workspace,
+      base_url: server.baseUrl,
+      model: 'fake',
+      approval_mode: 'full-access',
+      worker_path: worker.tried[0],
+    },
+    pollIntervalMs: 5,
+    onEvent: (envelope) => posts.push(envelope.event),
+  });
+  session.open();
+  try {
+    await session.startTurn('write y');
+    const result = posts.find((event) => event.type === 'action_result');
+    assert.ok(result, 'an action_result was emitted');
+    assert.equal(result.is_error, true);
+  } finally {
+    session.dispose();
+    await server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

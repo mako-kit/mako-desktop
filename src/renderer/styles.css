@@ -237,7 +237,7 @@ select {
   display: grid;
   grid-row: 1;
   grid-column: 1;
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   row-gap: 8px;
   width: 100%;
   max-width: 900px;
@@ -1015,6 +1015,63 @@ select:focus-visible {
   gap: 6px;
   margin-left: auto;
   margin-right: 8px;
+}
+
+/* V1 · 审批与结果 */
+.event-meta {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.event-args summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.confirm-decision {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.confirm-decision[data-decision='reject'] {
+  color: var(--danger);
+}
+
+.event-hint {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.diagnostic-banner {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.diagnostic-banner details {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.diagnostic-banner ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.settings-panel .settings-row + .settings-row {
+  margin-top: 10px;
+}
+
+.settings-hint {
+  margin-left: 4px;
+  font-size: 11px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -68,3 +68,12 @@ test('platform file names follow the core build outputs', () => {
   assert.ok(dll.path.endsWith('mako_core.dll'));
   assert.throws(() => resolveCoreLibrary({ platform: 'aix', devRoots, exists: () => true }), /unsupported platform/);
 });
+
+test('a missing worker yields a diagnostic listing every tried path', () => {
+  const { workerDiagnostic } = require('../src/runtime-paths');
+  const missing = resolveWorker({ env: {}, platform: 'darwin', devRoots, exists: () => false });
+  const diagnostic = workerDiagnostic(missing);
+  assert.equal(diagnostic.code, 'worker-missing');
+  assert.deepEqual(diagnostic.tried, missing.tried);
+  assert.equal(workerDiagnostic({ path: '/w/mako-worker', tried: [] }), null);
+});

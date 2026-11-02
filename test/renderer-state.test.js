@@ -247,3 +247,18 @@ test('a run started from the queue shows the queued goal as a tagged user bubble
   assert.equal(state.items[0].text, 'follow up');
   assert.equal(state.loading.visible, true);
 });
+
+test('a tool result carries the tool name of its call and the recorded decision', () => {
+  const state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    event('need_confirm', { call_id: 'c1', tool: 'write_file', args: { path: 'a' } }),
+    { type: 'decide', callId: 'c1', decision: 'reject' },
+    event('action_result', { call_id: 'c1', is_error: true, summary: 'user rejected' }),
+  ]);
+  const confirm = state.items.find((item) => item.kind === 'confirm');
+  assert.equal(confirm.decision, 'reject');
+  assert.equal(confirm.disabled, true);
+  const result = state.items.find((item) => item.kind === 'result');
+  assert.equal(result.tool, 'write_file');
+  assert.equal(result.isError, true);
+});

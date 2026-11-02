@@ -68,7 +68,7 @@
 
 ### R5 工具执行结果
 - R5.1 `action_result` 按 `is_error` 渲染成功卡/失败卡；卡头显示同 `call_id` 的工具名。
-- R5.2 启动自检：main 解析 worker 路径（见 R7）并检查存在；不存在时顶部常驻警告“未找到 mako-worker，工具将无法执行”，附尝试过的路径与修复方法（设置 `MAKO_WORKER_PATH` 或重新构建 core）。
+- R5.2 启动自检：main 解析 worker 路径（见 R7）并检查存在；不存在时顶部常驻警告“未找到 mako-worker：需要沙箱执行的工具会失败”，附尝试过的路径与修复方法（设置 `MAKO_WORKER_PATH` 或重新构建 core）。实测：`read_file` 不经 worker，缺 worker 时仍成功；`write_file` 返回 `is_error`。
 - R5.3 警告存在时，失败卡追加一行“可能原因：未找到 mako-worker（见顶部提示）”。壳**不解析** summary 文案判断原因。
 - 验收：renderer 状态测试——成功/失败卡样式与工具名关联；worker 缺失诊断 + 失败结果时出现提示行；集成测试——worker 路径不存在时自检产出 `worker-missing` 诊断。
 

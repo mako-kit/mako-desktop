@@ -88,8 +88,22 @@ function resolveWorker({
   });
 }
 
+// worker 缺失诊断：工具执行依赖 worker 子进程（dogfood B1），core 只在第一次工具调用时才报错。
+function workerDiagnostic(worker) {
+  if (worker.path) {
+    return null;
+  }
+  return {
+    code: 'worker-missing',
+    level: 'warn',
+    message: '未找到 mako-worker：需要沙箱执行的工具（如写文件、命令）会失败。请设置 MAKO_WORKER_PATH，或重新构建 mako-core。',
+    tried: worker.tried,
+  };
+}
+
 module.exports = {
   defaultDevRoots,
+  workerDiagnostic,
   resolveCoreLibrary,
   resolveWorker,
 };

@@ -1,15 +1,18 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
+import ApprovalModeSelect from './components/ApprovalModeSelect.jsx';
 import Composer from './components/Composer.jsx';
+import DiagnosticBanner from './components/DiagnosticBanner.jsx';
 import Conversation from './components/Conversation.jsx';
 import QueuePanel from './components/QueuePanel.jsx';
 import SessionPanel from './components/SessionPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import TitleBar from './components/TitleBar.jsx';
 import { useAttachments } from './hooks/useAttachments.js';
+import { useDiagnostics } from './hooks/useDiagnostics.js';
 import { useQueue } from './hooks/useQueue.js';
 import { useSessions } from './hooks/useSessions.js';
 import { useTheme } from './hooks/useTheme.js';
-import { phaseLabels, taskStatusLabel } from './lib/labels.mjs';
+import { approvalModeLabels, phaseLabels, taskStatusLabel } from './lib/labels.mjs';
 import { subscribeMessages } from './lib/message-bridge.js';
 import { conversationReducer, initialConversationState } from './state/conversation.mjs';
 
@@ -102,6 +105,8 @@ export default function App({ initialTheme }) {
   const sessions = useSessions({ onNotice: (message) => noticeRef.current(message) });
   const attachments = useAttachments({ onNotice: (message) => noticeRef.current(message) });
   const queue = useQueue({ onNotice: (message) => noticeRef.current(message) });
+  const diagnostics = useDiagnostics();
+  const workerMissing = diagnostics.some((item) => item.code === 'worker-missing');
 
   // 运行中输入的两种去向：steer 插入当前回合（结果由 main 推送 steer 消息显示），或排队。
   async function steer() {
@@ -244,7 +249,7 @@ export default function App({ initialTheme }) {
       return;
     }
     decidedRef.current.add(callId);
-    dispatch({ type: 'decide', callId });
+    dispatch({ type: 'decide', callId, decision });
     dispatch({ type: 'loading', label: '思考中…' });
     let request;
     try {
@@ -267,6 +272,13 @@ export default function App({ initialTheme }) {
         statusLabel={phaseLabels[phase] || phase}
         themePreference={themePreference}
         onThemeChange={setThemePreference}
+        settingsExtra={
+          <ApprovalModeSelect
+            session={sessions.active}
+            pending={sessions.pendingReconfigure}
+            onChange={(id, mode) => sessions.setApprovalMode(id, mode)}
+          />
+        }
         sessionsSlot={
           <SessionPanel
             sessions={sessions.sessions}
@@ -284,6 +296,7 @@ export default function App({ initialTheme }) {
           </section>
         ) : (
           <div className="chat-column">
+            <DiagnosticBanner diagnostics={diagnostics} />
             <Conversation
               items={items}
               streaming={streaming}
@@ -291,6 +304,8 @@ export default function App({ initialTheme }) {
               emptyStateDismissed={emptyStateDismissed}
               canConfirm={phase === 'running'}
               onDecide={decide}
+              approvalModeLabel={approvalModeLabels[sessions.active?.approvalMode] || ''}
+              workerMissing={workerMissing}
               conversationRef={conversationRef}
             />
             <QueuePanel items={queue.items} onCancel={queue.cancel} />

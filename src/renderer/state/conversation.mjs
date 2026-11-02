@@ -160,10 +160,14 @@ function handleEvent(state, envelope) {
   }
 
   if (event.type === 'action_result') {
+    const source = state.items.find(
+      (item) => item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
+    );
     return {
       ...appendItem(state, {
         kind: 'result',
         callId: event.call_id,
+        tool: source ? source.tool : '',
         isError: Boolean(event.is_error),
         summary: text(event.summary),
       }),
@@ -285,7 +289,7 @@ export function conversationReducer(state, action) {
         ...state,
         items: state.items.map((item) =>
           item.kind === 'confirm' && item.callId === action.callId
-            ? { ...item, disabled: true }
+            ? { ...item, disabled: true, ...(action.decision ? { decision: action.decision } : {}) }
             : item,
         ),
       };
