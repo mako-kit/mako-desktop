@@ -93,21 +93,38 @@ test('the renderer follows the electron-vite entry layout', () => {
   assert.ok(config.includes('@vitejs/plugin-react'));
 });
 
-test('preload keeps the seven-method window.mako contract', () => {
+// 合约随 V1 壳能力扩展：只增 invoke 方法，推送仍只走 mako:message 一条通道（不引第二套 IPC）。
+const PRELOAD_INVOKE_CHANNELS = [
+  'mako:submit',
+  'mako:decide',
+  'mako:cancel',
+  'mako:resume',
+  'mako:state',
+  'mako:sessions-list',
+  'mako:sessions-create',
+  'mako:sessions-activate',
+  'mako:sessions-approval',
+];
+
+test('preload keeps the window.mako contract: invoke methods plus one push channel', () => {
   const preload = read('src', 'preload', 'index.js');
-  assert.equal((preload.match(/ipcRenderer\.invoke\(/g) || []).length, 5);
+  const invoked = [...preload.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map((match) => match[1]);
+  assert.deepEqual(invoked, PRELOAD_INVOKE_CHANNELS);
   assert.equal((preload.match(/ipcRenderer\.send\(/g) || []).length, 1);
+  assert.ok(preload.includes("ipcRenderer.send('mako:window-theme'"));
   assert.equal((preload.match(/ipcRenderer\.on\(/g) || []).length, 1);
-  for (const channel of [
-    'mako:submit',
-    'mako:decide',
-    'mako:cancel',
-    'mako:resume',
-    'mako:state',
-    'mako:window-theme',
-    'mako:message',
-  ]) {
-    assert.ok(preload.includes(channel), channel);
+  assert.ok(preload.includes("ipcRenderer.on('mako:message'"));
+
+  const main = read('src', 'main', 'index.js');
+  for (const channel of PRELOAD_INVOKE_CHANNELS) {
+    assert.ok(main.includes(`'${channel}'`), `main handles ${channel}`);
+  }
+});
+
+test('the session registry stores shell-owned fields only, never core state', () => {
+  const registry = read('src', 'session-registry.js');
+  for (const forbidden of ['taskStatus', 'pollEvent', 'export(', 'events', 'transcript', 'messages']) {
+    assert.equal(registry.includes(forbidden), false, forbidden);
   }
 });
 

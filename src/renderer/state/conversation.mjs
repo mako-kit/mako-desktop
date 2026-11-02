@@ -236,6 +236,21 @@ export function conversationReducer(state, action) {
       const next = appendItem(state, { kind: 'notice', message });
       return state.phase === 'fatal' ? { ...next, fatalMessage: message } : next;
     }
+    case 'session-switched':
+      // 切换会话 = 新 engine；旧对话不显示（core 不重放历史，壳不自存副本）。
+      return {
+        ...initialConversationState,
+        phase: state.phase,
+        items: [
+          {
+            kind: 'notice',
+            id: 1,
+            message: '已切换会话。该会话的历史暂不可显示（core 尚未提供回放），可直接继续对话。',
+          },
+        ],
+        nextId: 2,
+        emptyStateDismissed: true,
+      };
     case 'decide':
       return {
         ...state,

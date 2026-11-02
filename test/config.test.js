@@ -194,3 +194,73 @@ test('requires a non-empty resolved API key', () => {
   assert.throws(() => requireApiKey('   '), /API key/);
   assert.doesNotThrow(() => requireApiKey('present'));
 });
+
+test('toCoreConfig assembles session overrides and strips shell-only switches', () => {
+  const core = toCoreConfig(
+    {
+      taskdir: '/legacy',
+      workspace: '/ws',
+      base_url: 'http://x/v1',
+      model: 'm',
+      image_support: true,
+      approval_mode: 'on-request',
+      mcp_servers: [
+        { name: 'git', command: 'npx', args: ['-y', 'git'], env: ['GITHUB_TOKEN'], enabled: true },
+        { name: 'off', command: 'npx', enabled: false },
+        { name: 'plain', command: 'node' },
+      ],
+      skill_dir: '/skills/a',
+      skill_enabled: false,
+    },
+    { taskdir: '/sessions/s1/task', approvalMode: 'full-access', workerPath: '/w/mako-worker' },
+  );
+  assert.deepEqual(core, {
+    taskdir: '/sessions/s1/task',
+    workspace_root: '/ws',
+    base_url: 'http://x/v1',
+    model: 'm',
+    approval_mode: 'full-access',
+    image_support: true,
+    worker_path: '/w/mako-worker',
+    mcp_servers: [
+      { name: 'git', command: 'npx', args: ['-y', 'git'], env: ['GITHUB_TOKEN'] },
+      { name: 'plain', command: 'node' },
+    ],
+  });
+});
+
+test('loadConfig validates capability fields from the shared config', () => {
+  const { root, home } = makeHome();
+  try {
+    const configPath = path.join(home, '.mako', 'mako.config.json');
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        image_support: true,
+        approval_mode: 'read-only',
+        mcp_servers: [{ name: 'git', command: 'npx', enabled: false }],
+        skill_dir: '~/skills/demo',
+      }),
+    );
+    const loaded = loadConfig({ userDataDir: path.join(root, 'ud'), env: {}, homeDir: home, configPath });
+    assert.equal(loaded.config.image_support, true);
+    assert.equal(loaded.config.approval_mode, 'read-only');
+    assert.equal(loaded.config.mcp_servers[0].enabled, false);
+    assert.equal(loaded.config.skill_dir, path.join(home, 'skills', 'demo'));
+    assert.equal(loaded.config.skill_enabled, true);
+    assert.equal(loaded.configPath, configPath);
+
+    fs.writeFileSync(configPath, JSON.stringify({ approval_mode: 'yolo' }));
+    assert.throws(
+      () => loadConfig({ userDataDir: path.join(root, 'ud'), env: {}, homeDir: home, configPath }),
+      /approval_mode/,
+    );
+    fs.writeFileSync(configPath, JSON.stringify({ mcp_servers: [{ name: 'x', enabled: 'no' }] }));
+    assert.throws(
+      () => loadConfig({ userDataDir: path.join(root, 'ud'), env: {}, homeDir: home, configPath }),
+      /enabled must be a boolean/,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

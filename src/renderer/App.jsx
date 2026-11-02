@@ -1,21 +1,14 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import Composer from './components/Composer.jsx';
 import Conversation from './components/Conversation.jsx';
+import SessionPanel from './components/SessionPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import TitleBar from './components/TitleBar.jsx';
+import { useSessions } from './hooks/useSessions.js';
 import { useTheme } from './hooks/useTheme.js';
+import { phaseLabels, taskStatusLabel } from './lib/labels.mjs';
 import { subscribeMessages } from './lib/message-bridge.js';
 import { conversationReducer, initialConversationState } from './state/conversation.mjs';
-
-const statusLabels = {
-  starting: '启动中',
-  idle: '就绪',
-  running: '执行中',
-  cancelling: '取消中',
-  'needs-resume': '待恢复',
-  recovering: '恢复中',
-  fatal: '不可用',
-};
 
 function errorMessage(err) {
   return err && err.message ? err.message : String(err);
@@ -25,14 +18,10 @@ export default function App({ initialTheme }) {
   const [state, dispatch] = useReducer(conversationReducer, initialConversationState);
   const [draft, setDraft] = useState('');
   const [actionPending, setActionPending] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const { preference: themePreference, setPreference: setThemePreference } = useTheme(initialTheme);
 
   const inputRef = useRef(null);
   const conversationRef = useRef(null);
-  const settingsButtonRef = useRef(null);
-  const settingsPanelRef = useRef(null);
-  const themeSelectRef = useRef(null);
   const submittingRef = useRef(false);
   const actionPendingRef = useRef(false);
   const decidedRef = useRef(new Set());
@@ -61,6 +50,8 @@ export default function App({ initialTheme }) {
         dispatch({ type: 'state', state: message });
       } else if (message.type === 'notice' && message.message) {
         dispatch({ type: 'notice', message: message.message });
+      } else if (message.type === 'session-switched') {
+        dispatch({ type: 'session-switched', sessionId: message.sessionId });
       }
     }
 
@@ -93,43 +84,13 @@ export default function App({ initialTheme }) {
     return () => cancelAnimationFrame(frame);
   }, [items.length, streaming.text, loading.visible, loading.label]);
 
-  useEffect(() => {
-    if (!settingsOpen) {
-      return undefined;
-    }
-    const frame = requestAnimationFrame(() => themeSelectRef.current?.focus());
-
-    function handleClick(event) {
-      const target = event.target;
-      if (settingsPanelRef.current?.contains(target)) {
-        return;
-      }
-      if (settingsButtonRef.current?.contains(target)) {
-        return;
-      }
-      setSettingsOpen(false);
-    }
-
-    function handleKeyDown(event) {
-      if (event.key !== 'Escape') {
-        return;
-      }
-      setSettingsOpen(false);
-      settingsButtonRef.current?.focus();
-    }
-
-    document.addEventListener('click', handleClick);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener('click', handleClick);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [settingsOpen]);
-
   function appendNotice(message) {
     dispatch({ type: 'notice', message });
   }
+
+  const noticeRef = useRef(appendNotice);
+  noticeRef.current = appendNotice;
+  const sessions = useSessions({ onNotice: (message) => noticeRef.current(message) });
 
   function send() {
     if (submittingRef.current) {
@@ -242,23 +203,25 @@ export default function App({ initialTheme }) {
     request.catch((err) => appendNotice(errorMessage(err)));
   }
 
-  function toggleSettings() {
-    setSettingsOpen((open) => !open);
-  }
-
   return (
     <div className="app-shell">
-      <TitleBar />
+      <TitleBar
+        sessionName={sessions.active ? sessions.active.name : ''}
+        statusText={taskStatusLabel(sessions.active?.status) || phaseLabels[phase] || ''}
+      />
       <Sidebar
         phase={phase}
-        statusLabel={statusLabels[phase] || phase}
-        settingsOpen={settingsOpen}
-        onToggleSettings={toggleSettings}
-        settingsButtonRef={settingsButtonRef}
-        settingsPanelRef={settingsPanelRef}
-        themeSelectRef={themeSelectRef}
+        statusLabel={phaseLabels[phase] || phase}
         themePreference={themePreference}
         onThemeChange={setThemePreference}
+        sessionsSlot={
+          <SessionPanel
+            sessions={sessions.sessions}
+            busy={busy || phase === 'starting'}
+            onCreate={() => sessions.create()}
+            onActivate={(id) => sessions.activate(id)}
+          />
+        }
       />
       <div className="workspace">
         {fatal ? (

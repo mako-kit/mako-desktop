@@ -1,6 +1,6 @@
 'use strict';
 
-const { CODES } = require('./binding');
+const { CODES, STEER_INJECTED } = require('./binding');
 
 const TERMINAL_STATUSES = new Set([
   CODES.STATUS_DONE,
@@ -22,6 +22,8 @@ class Session {
     onEvent = () => {},
     onState = () => {},
     onNotice = () => {},
+    onQueue = () => {},
+    onRunStarted = () => {},
     pollIntervalMs = 25,
     sleep = defaultSleep,
   }) {
@@ -37,6 +39,8 @@ class Session {
     this.onEvent = onEvent;
     this.onState = onState;
     this.onNotice = onNotice;
+    this.onQueue = onQueue;
+    this.onRunStarted = onRunStarted;
     this.pollIntervalMs = pollIntervalMs;
     this.sleep = sleep;
 
@@ -45,6 +49,9 @@ class Session {
     this.turnPromise = null;
     this.phase = 'starting';
     this.status = null;
+    // 仅用于显示：本会话输入过的排队文字（enqueue / steer 降级的返回 id → goal）。
+    // 队列真相永远来自 mako_queue_snapshot；这里不参与任何判定。
+    this.knownGoals = new Map();
   }
 
   open() {
@@ -68,12 +75,103 @@ class Session {
     return { phase: this.phase, status: this.status };
   }
 
-  startTurn(text) {
+  startTurn(text, images = []) {
     const goal = typeof text === 'string' ? text.trim() : '';
     if (!goal) {
       return Promise.resolve({ ignored: true });
     }
-    return this.trackTurn(() => this.runTurn(goal));
+    return this.trackTurn(() => this.runTurn(goal, images));
+  }
+
+  // steer 三种去向：注入活动 run / 终态竞争下被 core 降级入队 / 调用被拒绝。
+  steer(text) {
+    const goal = typeof text === 'string' ? text.trim() : '';
+    if (!goal) {
+      return { outcome: 'rejected', message: '内容为空' };
+    }
+    if (!this.activeRun) {
+      return { outcome: 'rejected', message: '当前没有运行中的回合，可改用排队' };
+    }
+    let id;
+    try {
+      id = this.binding.steer(this.activeRun, goal);
+    } catch (err) {
+      return { outcome: 'rejected', message: err.message };
+    }
+    if (id === STEER_INJECTED) {
+      return { outcome: 'injected' };
+    }
+    const key = String(id);
+    this.knownGoals.set(key, goal);
+    this.publishQueue();
+    return { outcome: 'queued', id: key };
+  }
+
+  enqueue(text) {
+    const goal = typeof text === 'string' ? text.trim() : '';
+    if (!goal) {
+      return { ok: false, message: '内容为空' };
+    }
+    if (!this.engine || this.phase === 'fatal') {
+      return { ok: false, message: '引擎不可用' };
+    }
+    let id;
+    try {
+      id = this.binding.enqueue(this.engine, goal);
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+    const key = String(id);
+    this.knownGoals.set(key, goal);
+    if (this.turnPromise) {
+      this.publishQueue();
+    } else {
+      // 空闲时 core 会立即把该条排空为后续 run，经 mako_next_run 取回驱动。
+      this.trackTurn(() => this.drainIdle());
+    }
+    return { ok: true, id: key };
+  }
+
+  cancelQueued(id) {
+    if (!this.engine || this.phase === 'fatal') {
+      return { ok: false, message: '引擎不可用' };
+    }
+    const key = String(id);
+    let removed;
+    try {
+      removed = this.binding.cancelQueued(this.engine, BigInt(key));
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+    if (removed) {
+      this.knownGoals.delete(key);
+    }
+    this.publishQueue();
+    return { ok: true, removed };
+  }
+
+  queueSnapshot() {
+    if (!this.engine) {
+      return [];
+    }
+    const items = this.binding.queueSnapshot(this.engine).map((item) => ({
+      id: String(item.id),
+      goal: typeof item.goal === 'string' ? item.goal : '',
+    }));
+    for (const item of items) {
+      if (!this.knownGoals.has(item.id)) {
+        this.knownGoals.set(item.id, item.goal);
+      }
+    }
+    return items;
+  }
+
+  publishQueue() {
+    try {
+      this.onQueue(this.queueSnapshot());
+    } catch (err) {
+      this.notice(`读取队列失败: ${err.message}`);
+    }
   }
 
   resume() {
@@ -173,7 +271,7 @@ class Session {
     return promise;
   }
 
-  async runTurn(goal) {
+  async runTurn(goal, images = []) {
     try {
       if (!this.engine || this.phase === 'fatal') {
         this.notice('引擎不可用；请重启应用');
@@ -183,10 +281,15 @@ class Session {
       this.status = status;
 
       let run;
+      const withImages = Array.isArray(images) && images.length > 0;
       if (status === CODES.STATUS_IDLE) {
-        run = this.binding.submit(this.engine, goal);
+        run = withImages
+          ? this.binding.submitInput(this.engine, goal, images)
+          : this.binding.submit(this.engine, goal);
       } else if (TERMINAL_STATUSES.has(status)) {
-        run = this.binding.continueTask(this.engine, goal);
+        run = withImages
+          ? this.binding.continueTaskInput(this.engine, goal, images)
+          : this.binding.continueTask(this.engine, goal);
       } else if (status === CODES.STATUS_RUNNING) {
         this.phase = 'needs-resume';
         this.publishState();
@@ -197,6 +300,7 @@ class Session {
         return;
       }
       await this.executeRun(run);
+      await this.drainQueue();
     } catch (err) {
       this.handleTurnFailure(err, '回合失败');
     } finally {
@@ -219,10 +323,51 @@ class Session {
 
       const run = this.binding.resume(this.engine);
       await this.executeRun(run);
+      await this.drainQueue();
     } catch (err) {
       this.handleTurnFailure(err, '恢复失败');
     } finally {
       this.finishTurn();
+    }
+  }
+
+  async drainIdle() {
+    try {
+      await this.drainQueue();
+    } catch (err) {
+      this.handleTurnFailure(err, '排队回合失败');
+    } finally {
+      this.finishTurn();
+    }
+  }
+
+  // run 到达终态后，core 已把输入队列排空为下一个 run；逐个取回驱动，直到 POLL_EMPTY。
+  async drainQueue() {
+    for (;;) {
+      if (!this.engine || this.phase === 'fatal') {
+        return;
+      }
+      const run = this.binding.nextRun(this.engine);
+      if (!run) {
+        this.publishQueue();
+        return;
+      }
+      let items = [];
+      try {
+        items = this.queueSnapshot();
+      } catch (err) {
+        this.notice(`读取队列失败: ${err.message}`);
+      }
+      // 起跑项 = 已知但已离开快照的最早一条（core 在上一 run 终态时就已取走它）。
+      const pending = new Set(items.map((item) => item.id));
+      const startedId = [...this.knownGoals.keys()].find((key) => !pending.has(key)) ?? null;
+      const goal = startedId ? this.knownGoals.get(startedId) : '';
+      if (startedId) {
+        this.knownGoals.delete(startedId);
+      }
+      this.onQueue(items);
+      this.onRunStarted({ source: 'queue', id: startedId, goal });
+      await this.executeRun(run);
     }
   }
 
@@ -336,6 +481,12 @@ class Session {
   }
 
   async recoverPoisoned() {
+    if (this.knownGoals.size > 0) {
+      // 队列在 core 内存中，engine 重建即失（头文件语义）。
+      this.knownGoals.clear();
+      this.onQueue([]);
+      this.notice('排队内容已随引擎重建清空');
+    }
     this.binding.engineDestroy(this.engine);
     this.engine = null;
     this.activeRun = null;

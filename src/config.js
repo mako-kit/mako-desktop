@@ -8,6 +8,7 @@ const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MODEL = 'gpt-4o-mini';
 const CONFIG_RELATIVE_PATH = path.join('.mako', 'mako.config.json');
 const ANY_PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+const APPROVAL_MODES = Object.freeze(['read-only', 'on-request', 'full-access']);
 
 function defaultConfigPath(homeDir = os.homedir()) {
   return path.join(homeDir, CONFIG_RELATIVE_PATH);
@@ -119,18 +120,91 @@ function loadConfig({
       ),
       homeDir,
     ),
+    image_support: booleanField(fileConfig, 'image_support', false),
+    approval_mode: approvalModeField(fileConfig),
+    mcp_servers: mcpServersField(fileConfig),
+    skill_dir: skillDirField(fileConfig, env, homeDir),
+    skill_enabled: booleanField(fileConfig, 'skill_enabled', true),
   };
 
-  return { config, apiKey: resolveApiKey(fileConfig, env) };
+  return { config, apiKey: resolveApiKey(fileConfig, env), configPath };
 }
 
-function toCoreConfig(config) {
-  return {
-    taskdir: config.taskdir,
+function booleanField(config, field, fallback) {
+  const value = config[field];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value !== 'boolean') {
+    throw new Error(`config field ${field} must be a boolean`);
+  }
+  return value;
+}
+
+function approvalModeField(config) {
+  const value = stringField(config, 'approval_mode');
+  if (value && !APPROVAL_MODES.includes(value)) {
+    throw new Error(`config field approval_mode must be one of ${APPROVAL_MODES.join(', ')}`);
+  }
+  return value;
+}
+
+function mcpServersField(config) {
+  const value = config.mcp_servers;
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('config field mcp_servers must be an array');
+  }
+  return value.map((server, index) => {
+    if (!server || typeof server !== 'object' || Array.isArray(server)) {
+      throw new Error(`config mcp_servers[${index}] must be an object`);
+    }
+    if (typeof server.name !== 'string' || server.name.trim() === '') {
+      throw new Error(`config mcp_servers[${index}].name must be a non-empty string`);
+    }
+    if (server.enabled !== undefined && typeof server.enabled !== 'boolean') {
+      throw new Error(`config mcp_servers[${index}].enabled must be a boolean`);
+    }
+    return { ...server };
+  });
+}
+
+function skillDirField(config, env, homeDir) {
+  const value = expandEnv(stringField(config, 'skill_dir'), env);
+  return value.trim() ? resolvePath(value, homeDir) : '';
+}
+
+// 唯一的 engine config 组装函数：main、manager、测试共用。
+// enabled / skill_enabled 是壳侧开关，传给 core 前剥除（core 的 mcp server 条目 deny_unknown_fields）。
+function toCoreConfig(config, { taskdir, approvalMode, workerPath } = {}) {
+  const core = {
+    taskdir: taskdir || config.taskdir,
     workspace_root: config.workspace,
     base_url: config.base_url,
     model: config.model,
   };
+  const mode = approvalMode || config.approval_mode;
+  if (mode) {
+    core.approval_mode = mode;
+  }
+  if (config.image_support) {
+    core.image_support = true;
+  }
+  if (workerPath) {
+    core.worker_path = workerPath;
+  }
+  const servers = (config.mcp_servers || [])
+    .filter((server) => server.enabled !== false)
+    .map(({ enabled: _enabled, ...server }) => server);
+  if (servers.length > 0) {
+    core.mcp_servers = servers;
+  }
+  if (config.skill_dir && config.skill_enabled !== false) {
+    core.skill_dir = config.skill_dir;
+  }
+  return core;
 }
 
 function requireApiKey(apiKey) {
@@ -140,7 +214,10 @@ function requireApiKey(apiKey) {
 }
 
 module.exports = {
+  APPROVAL_MODES,
   DEFAULT_BASE_URL,
+  defaultConfigPath,
+  readConfigFile,
   DEFAULT_MODEL,
   loadConfig,
   requireApiKey,

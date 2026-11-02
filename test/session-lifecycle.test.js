@@ -15,6 +15,12 @@ test('a RUNNING status reports needs-resume and does not start a new run', async
   const notices = [];
   const engine = { id: 1, status: CODES.STATUS_RUNNING };
   const binding = {
+    nextRun() {
+      return null;
+    },
+    queueSnapshot() {
+      return [];
+    },
     engineCreate() {
       calls.push('engineCreate');
       return engine;
@@ -56,6 +62,12 @@ test('a failed status read destroys the engine created by open', () => {
   const calls = [];
   const engine = { id: 1 };
   const binding = {
+    nextRun() {
+      return null;
+    },
+    queueSnapshot() {
+      return [];
+    },
     engineCreate() {
       calls.push('engineCreate');
       return engine;
@@ -85,6 +97,12 @@ test('an abnormal CLOSED rebuilds the engine in contract order and resumes', asy
   let pollCount = 0;
 
   const binding = {
+    nextRun() {
+      return null;
+    },
+    queueSnapshot() {
+      return [];
+    },
     engineCreate() {
       const engine = calls.filter((call) => call === 'engineCreate:1').length === 0 ? oldEngine : freshEngine;
       calls.push(`engineCreate:${engine.id}`);
@@ -161,6 +179,12 @@ test('a second abnormal CLOSED after recovery marks the engine fatal', async () 
   const freshEngine = { id: 2, status: CODES.STATUS_RUNNING };
   let createCount = 0;
   const binding = {
+    nextRun() {
+      return null;
+    },
+    queueSnapshot() {
+      return [];
+    },
     engineCreate() {
       createCount += 1;
       return createCount === 1 ? oldEngine : freshEngine;
@@ -203,6 +227,12 @@ test('an unrecoverable poll failure never destroys an engine with a live run', a
   const notices = [];
   const engine = { id: 1, status: CODES.STATUS_IDLE };
   const binding = {
+    nextRun() {
+      return null;
+    },
+    queueSnapshot() {
+      return [];
+    },
     engineCreate() {
       return engine;
     },
@@ -256,6 +286,12 @@ test('shutdown cancels a live run, drains it, then destroys run and engine in or
   let phase = 'empty';
 
   const binding = {
+    nextRun() {
+      return null;
+    },
+    queueSnapshot() {
+      return [];
+    },
     engineCreate: () => engine,
     taskStatus: () => engine.status,
     submit() {

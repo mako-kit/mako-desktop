@@ -3,12 +3,15 @@
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
 const { createBinding } = require('../binding');
-const { loadConfig, toCoreConfig, requireApiKey } = require('../config');
-const { Session } = require('../session');
+const { loadConfig, requireApiKey } = require('../config');
+const { resolveCoreLibrary, resolveWorker } = require('../runtime-paths');
+const { SessionManager } = require('../session-manager');
+const { SessionRegistry } = require('../session-registry');
 
 let window = null;
-let session = null;
+let manager = null;
 let bootError = null;
+const diagnostics = [];
 let rendererReady = false;
 let shuttingDown = false;
 const pendingMessages = [];
@@ -34,37 +37,83 @@ function postNotice(message) {
 }
 
 function requireSession() {
-  if (!session) {
+  if (!manager) {
     throw new Error('engine is not ready');
   }
-  return session;
+  return manager.current();
+}
+
+function requireManager() {
+  if (!manager) {
+    throw new Error('engine is not ready');
+  }
+  return manager;
+}
+
+function postDiagnostic(diagnostic) {
+  diagnostics.push(diagnostic);
+  post({ type: 'diagnostic', ...diagnostic });
+}
+
+function runtimeSearch() {
+  return { resourcesPath: app.isPackaged ? process.resourcesPath : null };
 }
 
 function boot() {
   try {
-    const loaded = loadConfig({ userDataDir: app.getPath('userData') });
+    const userDataDir = app.getPath('userData');
+    const loaded = loadConfig({ userDataDir });
     requireApiKey(loaded.apiKey);
-    const config = toCoreConfig(loaded.config);
-    const binding = createBinding();
-    session = new Session({
+
+    const library = resolveCoreLibrary(runtimeSearch());
+    if (!library.path) {
+      throw new Error(`找不到 libmako_core；已尝试：${library.tried.join('、')}`);
+    }
+    const worker = resolveWorker(runtimeSearch());
+    console.log(`mako: core library ${library.path}`);
+    console.log(`mako: worker ${worker.path || '(not found)'}`);
+    if (!worker.path) {
+      postDiagnostic({
+        code: 'worker-missing',
+        level: 'warn',
+        message: '未找到 mako-worker，工具将无法执行。请设置 MAKO_WORKER_PATH，或重新构建 mako-core。',
+        tried: worker.tried,
+      });
+    }
+
+    const binding = createBinding({ libraryPath: library.path });
+    const registry = new SessionRegistry({ userDataDir, defaultTaskdir: loaded.config.taskdir });
+    manager = new SessionManager({
       binding,
-      config,
-      onEvent: (envelope) => post({ type: 'event', envelope }),
-      onState: postState,
-      onNotice: postNotice,
+      loaded,
+      registry,
+      workerPath: worker.path,
+      post,
     });
-    session.open();
+    manager.boot();
   } catch (err) {
-    if (session) {
+    if (manager) {
       try {
-        session.dispose();
+        manager.closeSession();
       } catch (_cleanupError) {}
-      session = null;
+      manager = null;
     }
     bootError = err.message;
     postState({ phase: 'fatal', status: null });
     postNotice(err.message);
   }
+}
+
+function handle(channel, action) {
+  ipcMain.handle(channel, async (_event, ...args) => {
+    try {
+      const result = await action(...args);
+      return result && typeof result === 'object' && 'ok' in result ? result : { ok: true, ...result };
+    } catch (err) {
+      postNotice(err.message);
+      return { ok: false, message: err.message };
+    }
+  });
 }
 
 function registerIpc() {
@@ -117,7 +166,28 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('mako:state', () => (session ? session.snapshot() : null));
+  ipcMain.handle('mako:state', () => (manager && manager.session ? manager.session.snapshot() : null));
+
+  handle('mako:sessions-list', () => requireManager().list());
+  handle('mako:sessions-create', (name) => requireManager().create(name));
+  handle('mako:sessions-activate', (id) => requireManager().activate(id));
+  handle('mako:sessions-approval', (id, mode) => requireManager().setApprovalMode(id, mode));
+}
+
+function replayCurrentState() {
+  if (manager) {
+    const current = manager.session ? manager.session.snapshot() : { phase: 'fatal', status: null };
+    postState(current);
+    manager.publishSessions();
+  } else {
+    postState({ phase: 'fatal', status: null });
+    if (bootError) {
+      postNotice(bootError);
+    }
+  }
+  for (const diagnostic of diagnostics) {
+    post({ type: 'diagnostic', ...diagnostic });
+  }
 }
 
 function createWindow() {
@@ -153,11 +223,8 @@ function createWindow() {
     for (const message of pendingMessages.splice(0)) {
       window.webContents.send('mako:message', message);
     }
-    if (!hadPending && session) {
-      postState(session.snapshot());
-    } else if (!hadPending && bootError) {
-      postState({ phase: 'fatal', status: null });
-      postNotice(bootError);
+    if (!hadPending) {
+      replayCurrentState();
     }
   });
   window.on('closed', () => {
@@ -180,15 +247,11 @@ function showWindow() {
     return;
   }
   createWindow();
-  postState(session ? session.snapshot() : { phase: 'fatal', status: null });
-  if (!session && bootError) {
-    postNotice(bootError);
-  }
 }
 
 function quitAfterCleanup() {
-  const current = session;
-  session = null;
+  const current = manager;
+  manager = null;
   if (!current) {
     app.quit();
     return;

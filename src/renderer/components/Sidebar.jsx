@@ -1,3 +1,6 @@
+import { useRef } from 'react';
+import { usePopover } from '../hooks/usePopover.js';
+
 function SettingsIcon() {
   return (
     <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -10,17 +13,18 @@ function SettingsIcon() {
 export default function Sidebar({
   phase,
   statusLabel,
-  settingsOpen,
-  onToggleSettings,
-  settingsButtonRef,
-  settingsPanelRef,
-  themeSelectRef,
   themePreference,
   onThemeChange,
+  sessionsSlot,
 }) {
+  const themeSelectRef = useRef(null);
+  const settings = usePopover({ focusRef: themeSelectRef });
+
   return (
     <aside className="sidebar" aria-label="mako 导航">
-      <nav id="agent-nav" className="sidebar-nav" aria-label="Agent 导航" />
+      <nav id="agent-nav" className="sidebar-nav" aria-label="Agent 导航">
+        {sessionsSlot}
+      </nav>
 
       <div className="sidebar-bottom">
         <span className="sr-only" data-phase={phase} role="status" aria-live="polite">
@@ -33,9 +37,9 @@ export default function Sidebar({
           aria-label="设置"
           title="设置"
           aria-controls="settings-panel"
-          aria-expanded={settingsOpen}
-          onClick={onToggleSettings}
-          ref={settingsButtonRef}
+          aria-expanded={settings.open}
+          onClick={settings.toggle}
+          ref={settings.buttonRef}
         >
           <SettingsIcon />
         </button>
@@ -44,8 +48,8 @@ export default function Sidebar({
           id="settings-panel"
           className="settings-panel"
           aria-label="设置"
-          hidden={!settingsOpen}
-          ref={settingsPanelRef}
+          hidden={!settings.open}
+          ref={settings.panelRef}
         >
           <label className="settings-row" htmlFor="theme-select">
             <span>外观</span>

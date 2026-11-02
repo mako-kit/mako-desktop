@@ -800,6 +800,104 @@ select:focus-visible {
   cursor: pointer;
 }
 
+/* V1 · 会话 */
+.titlebar-session {
+  overflow: hidden;
+  margin-left: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titlebar-status {
+  color: var(--muted);
+}
+
+.sidebar-sessions {
+  position: relative;
+  z-index: 10;
+}
+
+.sessions-panel {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 12px);
+  width: 260px;
+  max-height: 420px;
+  padding: 12px;
+  overflow-y: auto;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--popover-shadow);
+  z-index: 20;
+}
+
+.sessions-panel[hidden] {
+  display: none;
+}
+
+.sessions-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sessions-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-row:hover:not(:disabled),
+.session-row.active {
+  background: var(--panel-strong);
+}
+
+.session-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.session-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-meta {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.sessions-note {
+  margin: 10px 2px 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .conversation {
     scroll-behavior: auto;

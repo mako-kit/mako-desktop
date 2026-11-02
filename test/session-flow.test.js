@@ -19,6 +19,12 @@ test('handle_confirm is only displayed; the user decision is forwarded to core',
   let session;
 
   const binding = {
+    nextRun() {
+      return null;
+    },
+    queueSnapshot() {
+      return [];
+    },
     engineCreate: () => engine,
     taskStatus: () => engine.status,
     submit: () => {
@@ -93,6 +99,12 @@ test('cancel only signals; drive keeps polling until cancelled and CLOSED', asyn
   let phase = 'empty';
 
   const binding = {
+    nextRun() {
+      return null;
+    },
+    queueSnapshot() {
+      return [];
+    },
     engineCreate: () => engine,
     taskStatus: () => engine.status,
     submit: () => {

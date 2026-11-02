@@ -218,3 +218,68 @@ test('a successful turn exports a TaskMemo that loads into an empty taskdir and 
     fs.rmSync(paths.root, { recursive: true, force: true });
   }
 });
+
+// ---- V1 壳能力接面 ----
+const { SessionManager } = require('../src/session-manager');
+const { SessionRegistry } = require('../src/session-registry');
+
+function makeManager({ server, root, mutateConfig = (config) => config, posts = [] }) {
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  const loaded = {
+    config: mutateConfig({
+      taskdir: path.join(root, 'legacy-task'),
+      workspace,
+      base_url: server.baseUrl,
+      model: 'fake',
+      image_support: false,
+      approval_mode: '',
+      mcp_servers: [],
+      skill_dir: '',
+      skill_enabled: true,
+    }),
+  };
+  const registry = new SessionRegistry({
+    userDataDir: path.join(root, 'userData'),
+    defaultTaskdir: loaded.config.taskdir,
+  });
+  const manager = new SessionManager({
+    binding: createBinding(),
+    loaded,
+    registry,
+    workerPath: WORKER_PATH,
+    post: (message) => posts.push(message),
+    pollIntervalMs: 5,
+  });
+  manager.boot();
+  return { manager, registry, workspace };
+}
+
+test('V1: two sessions keep separate taskdirs and the first continues after switching back', async () => {
+  const server = await startFakeModel(({ index }) => textReply(`reply ${index}`));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-v1-sessions-'));
+  const { manager } = makeManager({ server, root });
+  try {
+    await manager.current().startTurn('alpha first');
+    const firstId = manager.list().activeId;
+
+    const created = manager.create('beta');
+    assert.equal(created.ok, true);
+    assert.equal(manager.current().snapshot().status, CODES.STATUS_IDLE);
+    await manager.current().startTurn('beta first');
+
+    assert.equal(manager.activate(firstId).ok, true);
+    assert.equal(manager.current().snapshot().status, CODES.STATUS_DONE);
+    await manager.current().startTurn('alpha second');
+
+    // 第三次请求属于会话 alpha：上下文里有 alpha，没有 beta。
+    const lastMessages = JSON.stringify(server.requests.at(-1).body.messages);
+    assert.match(lastMessages, /alpha first/);
+    assert.match(lastMessages, /alpha second/);
+    assert.doesNotMatch(lastMessages, /beta first/);
+  } finally {
+    manager.closeSession();
+    await server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
