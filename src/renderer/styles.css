@@ -237,7 +237,7 @@ select {
   display: grid;
   grid-row: 1;
   grid-column: 1;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   row-gap: 8px;
   width: 100%;
   max-width: 900px;
@@ -960,6 +960,61 @@ select:focus-visible {
   margin-bottom: 4px;
   color: var(--muted);
   font-size: 11px;
+}
+
+/* V1 · 打断与队列 */
+.queue-panel {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--event-subtle-bg);
+  font-size: 12px;
+}
+
+.queue-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  color: var(--muted);
+}
+
+.queue-note {
+  font-size: 11px;
+}
+
+.queue-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.queue-id {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-goal {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-running-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+  margin-right: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {

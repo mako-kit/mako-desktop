@@ -1,10 +1,12 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import Composer from './components/Composer.jsx';
 import Conversation from './components/Conversation.jsx';
+import QueuePanel from './components/QueuePanel.jsx';
 import SessionPanel from './components/SessionPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import TitleBar from './components/TitleBar.jsx';
 import { useAttachments } from './hooks/useAttachments.js';
+import { useQueue } from './hooks/useQueue.js';
 import { useSessions } from './hooks/useSessions.js';
 import { useTheme } from './hooks/useTheme.js';
 import { phaseLabels, taskStatusLabel } from './lib/labels.mjs';
@@ -31,6 +33,8 @@ export default function App({ initialTheme }) {
   const busy = phase === 'running' || phase === 'cancelling' || phase === 'recovering';
   const fatal = phase === 'fatal';
   const canSubmit = !busy && !fatal && phase !== 'starting' && phase !== 'needs-resume';
+  const running = phase === 'running';
+  const canType = canSubmit || running;
   const actionMode = busy ? 'stop' : phase === 'needs-resume' ? 'resume' : 'send';
   const actionDisabled =
     actionPending ||
@@ -53,6 +57,10 @@ export default function App({ initialTheme }) {
         dispatch({ type: 'notice', message: message.message });
       } else if (message.type === 'session-switched') {
         dispatch({ type: 'session-switched', sessionId: message.sessionId });
+      } else if (message.type === 'steer') {
+        dispatch({ type: 'steer', outcome: message.outcome, text: message.text, id: message.id, message: message.message });
+      } else if (message.type === 'run-started') {
+        dispatch({ type: 'run-started', goal: message.goal });
       }
     }
 
@@ -93,6 +101,43 @@ export default function App({ initialTheme }) {
   noticeRef.current = appendNotice;
   const sessions = useSessions({ onNotice: (message) => noticeRef.current(message) });
   const attachments = useAttachments({ onNotice: (message) => noticeRef.current(message) });
+  const queue = useQueue({ onNotice: (message) => noticeRef.current(message) });
+
+  // 运行中输入的两种去向：steer 插入当前回合（结果由 main 推送 steer 消息显示），或排队。
+  async function steer() {
+    const text = draft.trim();
+    if (!text || !running) {
+      return;
+    }
+    setDraft('');
+    try {
+      const result = await window.mako.steer(text);
+      if (result && result.outcome === 'rejected') {
+        setDraft((current) => current || text);
+      }
+    } catch (err) {
+      setDraft((current) => current || text);
+      appendNotice(errorMessage(err));
+    }
+  }
+
+  async function enqueue() {
+    const text = draft.trim();
+    if (!text) {
+      return;
+    }
+    setDraft('');
+    try {
+      const result = await window.mako.enqueue(text);
+      if (!result || result.ok === false) {
+        setDraft((current) => current || text);
+        appendNotice(result?.message || '排队失败');
+      }
+    } catch (err) {
+      setDraft((current) => current || text);
+      appendNotice(errorMessage(err));
+    }
+  }
 
   function send() {
     if (submittingRef.current) {
@@ -248,6 +293,7 @@ export default function App({ initialTheme }) {
               onDecide={decide}
               conversationRef={conversationRef}
             />
+            <QueuePanel items={queue.items} onCancel={queue.cancel} />
             <Composer
               draft={draft}
               onDraftChange={setDraft}
@@ -257,6 +303,10 @@ export default function App({ initialTheme }) {
               actionMode={actionMode}
               actionDisabled={actionDisabled}
               canSubmit={canSubmit}
+              canType={canType}
+              running={running}
+              onSteer={steer}
+              onEnqueue={enqueue}
               inputRef={inputRef}
               attachments={attachments.items}
               imageSupport={attachments.imageSupport}

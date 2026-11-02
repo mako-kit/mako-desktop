@@ -219,3 +219,31 @@ test('switching sessions clears the conversation and explains the missing histor
   assert.match(state.items[0].message, /历史暂不可显示/);
   assert.equal(state.phase, 'idle');
 });
+
+test('steer outcomes render distinctly: injected bubble, queued notice, rejected notice', () => {
+  const state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    { type: 'steer', outcome: 'injected', text: 'focus on tests' },
+    { type: 'steer', outcome: 'queued', text: 'late', id: '3' },
+    { type: 'steer', outcome: 'rejected', text: 'x', message: 'run finished' },
+  ]);
+  assert.deepEqual(
+    state.items.map((item) => [item.kind, item.steer || item.message || item.text]),
+    [
+      ['user', 'injected'],
+      ['notice', '回合已结束，已转入队列 #3'],
+      ['notice', '未能插入：run finished'],
+    ],
+  );
+});
+
+test('a run started from the queue shows the queued goal as a tagged user bubble', () => {
+  const state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    { type: 'run-started', goal: 'follow up' },
+  ]);
+  assert.equal(state.items[0].kind, 'user');
+  assert.equal(state.items[0].source, 'queue');
+  assert.equal(state.items[0].text, 'follow up');
+  assert.equal(state.loading.visible, true);
+});

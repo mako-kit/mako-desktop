@@ -65,6 +65,7 @@ queueSnapshot()    → [{ id: string, goal }]   // id 转字符串，避免 u64 
     onRunStarted({ source: 'queue', goal: knownGoals.get(started) ?? '' })
     await executeRun(run)
   ```
+- 取 run 用 `awaitNextRun`：`POLL_EMPTY` 时若快照仍有待执行项或 status=RUNNING，则按 poll 间隔重取，上限 2s（core 时间窗，见 requirements K8）。
 - 时序注意：core 在上一 run 终态时就已排空队列并自动起下一 run（头文件 `mako_next_run` 语义），因此**不能**用“取 run 前的快照 head”推断起跑项——那一刻该项可能已离开快照。改用差集：`knownGoals: Map<id, goal>` 由本 Session 的 enqueue / steer 降级返回值与每次快照合并而来（仅用于显示用户自己输入过的文字，不参与任何判定）。
 - 仍在同一个 `trackTurn` 内，`turnPromise` 覆盖整段，切换会话/重配会等到队列排空或被取消。
 - 异常 CLOSED（poisoned）沿用 MVP 恢复路径；恢复后不自动续跑队列（队列在 core 内存，engine 重建即失，头文件语义），提示“队列已随引擎重建清空”。

@@ -103,6 +103,7 @@
 | K5 | `error` / `action_result` 带结构化 reason（cancelled / worker_missing / timeout …） | 失败原因只能靠启动自检间接提示 |
 | K6 | 已装配能力查询（工具、MCP、skill 的实际加载结果） | 管理面只能显示配置 |
 | K7 | `mako_abi_version()`（dogfood N8） | dylib 与头文件错配只能靠符号探测 |
+| K8 | run 终态后自动起的后续 run 与 `POLL_CLOSED` 之间有时间窗：此刻 `mako_next_run` 可能仍为 `POLL_EMPTY`（实测：终态后队列快照已少一项、status=RUNNING，稍后才取得 run）。建议文档化，或在 CLOSED 之前就让 `next_run` 可取 | 壳需在“快照非空或 RUNNING”时有限等待重取（`Session.awaitNextRun`，上限 2s），否则后续 run 无人 poll |
 
 ## 5. 总验收
 1. `npm run test:unit`、`npm run test:integration` 全绿（集成测试用真实 dylib + worker + fake model）。

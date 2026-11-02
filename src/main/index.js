@@ -175,6 +175,13 @@ function registerIpc() {
 
   ipcMain.handle('mako:state', () => (manager && manager.session ? manager.session.snapshot() : null));
 
+  handle('mako:steer', (text) => {
+    const result = requireSession().steer(text);
+    post({ type: 'steer', text: typeof text === 'string' ? text.trim() : '', ...result });
+    return { ok: result.outcome !== 'rejected', ...result };
+  });
+  handle('mako:enqueue', (text) => requireSession().enqueue(text));
+  handle('mako:cancel-queued', (id) => requireSession().cancelQueued(id));
   handle('mako:pick-images', () => pickImages());
   handle('mako:discard-image', (token) => {
     imageTokens.discard(token);

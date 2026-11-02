@@ -40,14 +40,25 @@ export default function Composer({
   actionDisabled,
   canSubmit,
   inputRef,
+  canType = canSubmit,
+  running = false,
+  onSteer = () => {},
+  onEnqueue = () => {},
   attachments = [],
   imageSupport = false,
   onAttach = () => {},
   onRemoveAttachment = () => {},
 }) {
   function handleKeyDown(event) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
+      return;
+    }
+    event.preventDefault();
+    if (event.metaKey || event.ctrlKey) {
+      onEnqueue();
+    } else if (running) {
+      onSteer();
+    } else {
       onSubmit();
     }
   }
@@ -77,8 +88,8 @@ export default function Composer({
       <textarea
         id="input"
         rows={2}
-        placeholder="给 mako 一个任务…"
-        disabled={!canSubmit}
+        placeholder={running ? '回合进行中：Enter 插入当前回合，⌘Enter 排队' : '给 mako 一个任务…'}
+        disabled={!canType}
         value={draft}
         onChange={(event) => onDraftChange(event.target.value)}
         onKeyDown={handleKeyDown}
@@ -98,6 +109,30 @@ export default function Composer({
             <path d="M12 5v14M5 12h14" />
           </svg>
         </button>
+        {running ? (
+          <div className="composer-running-actions">
+            <button
+              id="steer-button"
+              className="button"
+              type="button"
+              title="插入当前回合（Enter）"
+              disabled={!draft.trim()}
+              onClick={onSteer}
+            >
+              插入
+            </button>
+            <button
+              id="enqueue-button"
+              className="button"
+              type="button"
+              title="排到当前回合之后（⌘Enter）"
+              disabled={!draft.trim()}
+              onClick={onEnqueue}
+            >
+              排队
+            </button>
+          </div>
+        ) : null}
         <button
           id="action-button"
           className="action-button"

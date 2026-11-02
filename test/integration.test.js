@@ -318,3 +318,125 @@ test('V1: an image submitted with the goal reaches the model request', async () 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+function gate() {
+  let open;
+  const promise = new Promise((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+test('V1: steer during a run is injected into the next model request', async () => {
+  const hold = gate();
+  const server = await startFakeModel(async ({ index }) => {
+    if (index === 0) {
+      await hold.promise;
+      return toolReply('call-read', 'read_file', { path: 'note.txt' });
+    }
+    return textReply('ok, focusing on tests');
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-v1-steer-'));
+  const { manager, workspace } = makeManager({
+    server,
+    root,
+    mutateConfig: (config) => ({ ...config, approval_mode: 'full-access' }),
+  });
+  fs.writeFileSync(path.join(workspace, 'note.txt'), 'hello');
+  try {
+    const session = manager.current();
+    const turn = session.startTurn('read the note');
+    await waitFor(() => server.requests.length === 1 && session.activeRun);
+    assert.deepEqual(session.steer('please focus on tests'), { outcome: 'injected' });
+    hold.open();
+    await turn;
+
+    assert.equal(server.requests.length, 2);
+    assert.match(JSON.stringify(server.requests[1].body.messages), /please focus on tests/);
+  } finally {
+    manager.closeSession();
+    await server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('V1: queued inputs run after the current run; a cancelled one never runs', async () => {
+  const hold = gate();
+  const server = await startFakeModel(async ({ index }) => {
+    if (index === 0) {
+      await hold.promise;
+    }
+    return textReply(`answer ${index}`);
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-v1-queue-'));
+  const posts = [];
+  const { manager } = makeManager({ server, root, posts });
+  try {
+    const session = manager.current();
+    const turn = session.startTurn('main goal');
+    await waitFor(() => server.requests.length === 1);
+    const one = session.enqueue('queued one');
+    const two = session.enqueue('queued two');
+    assert.equal(one.ok && two.ok, true);
+    assert.deepEqual(
+      session.queueSnapshot().map((item) => item.goal),
+      ['queued one', 'queued two'],
+    );
+    assert.deepEqual(session.cancelQueued(two.id), { ok: true, removed: true });
+    hold.open();
+    await turn;
+
+    assert.equal(server.requests.length, 2);
+    assert.match(JSON.stringify(server.requests[1].body.messages), /queued one/);
+    assert.doesNotMatch(JSON.stringify(server.requests.map((r) => r.body.messages)), /queued two/);
+    const started = posts.filter((message) => message.type === 'run-started');
+    assert.deepEqual(started.map((message) => message.goal), ['queued one']);
+    const dones = posts.filter((message) => message.type === 'event' && message.envelope.event.type === 'done');
+    assert.equal(dones.length, 2);
+    assert.deepEqual(session.queueSnapshot(), []);
+    assert.equal(session.turnPromise, null);
+  } finally {
+    manager.closeSession();
+    await server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('V1: steer that loses the terminal race is downgraded to a queue item id', async () => {
+  const server = await startFakeModel(({ index }) => textReply(`answer ${index}`));
+  const paths = makeWorkspace('mako-v1-steer-race-');
+  const binding = createBinding();
+  const engine = binding.engineCreate(
+    JSON.stringify({
+      taskdir: paths.taskdir,
+      workspace_root: paths.workspace,
+      base_url: server.baseUrl,
+      model: 'fake',
+      worker_path: WORKER_PATH,
+    }),
+  );
+  let run = binding.submit(engine, 'first');
+  try {
+    for (;;) {
+      const result = binding.pollEvent(run);
+      if (result.code === CODES.POLL_CLOSED) break;
+      if (result.code === CODES.POLL_EMPTY) await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const id = binding.steer(run, 'arrived too late');
+    assert.notEqual(id, binding.STEER_INJECTED);
+    binding.runDestroy(run);
+    run = binding.nextRun(engine);
+    assert.ok(run, 'core started the downgraded input as the next run');
+    for (;;) {
+      const result = binding.pollEvent(run);
+      if (result.code === CODES.POLL_CLOSED) break;
+      if (result.code === CODES.POLL_EMPTY) await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.match(JSON.stringify(server.requests.at(-1).body.messages), /arrived too late/);
+  } finally {
+    if (run) binding.runDestroy(run);
+    binding.engineDestroy(engine);
+    await server.close();
+    fs.rmSync(paths.root, { recursive: true, force: true });
+  }
+});

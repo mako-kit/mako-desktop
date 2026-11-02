@@ -347,7 +347,7 @@ class Session {
       if (!this.engine || this.phase === 'fatal') {
         return;
       }
-      const run = this.binding.nextRun(this.engine);
+      const run = await this.awaitNextRun();
       if (!run) {
         this.publishQueue();
         return;
@@ -368,6 +368,25 @@ class Session {
       this.onQueue(items);
       this.onRunStarted({ source: 'queue', id: startedId, goal });
       await this.executeRun(run);
+    }
+  }
+
+  // 上一 run 的 POLL_CLOSED 与 core 自动起下一 run 之间有时间窗：此刻 next_run 可能仍是
+  // POLL_EMPTY。只要快照里还有待执行项、或 core 报告 RUNNING，就在有限时间内继续取；
+  // 否则那个 run 会无人 poll。时间窗由 core 决定，壳只等待、不推断（见 spec K8）。
+  async awaitNextRun({ timeoutMs = 2000 } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const run = this.binding.nextRun(this.engine);
+      if (run) {
+        return run;
+      }
+      const pending = this.binding.queueSnapshot(this.engine).length > 0;
+      const running = this.binding.taskStatus(this.engine) === CODES.STATUS_RUNNING;
+      if ((!pending && !running) || Date.now() >= deadline) {
+        return null;
+      }
+      await this.sleep(this.pollIntervalMs);
     }
   }
 

@@ -166,6 +166,8 @@ test('an abnormal CLOSED rebuilds the engine in contract order and resumes', asy
     'poll:2',
     'poll:2',
     'runDestroy:2',
+    // drainQueue 判断是否还有 core 自动起的后续 run（队列空 + 非 RUNNING → 结束）。
+    'taskStatus:2:2',
     'taskStatus:2:2',
   ]);
   assert.equal(events.at(-1).event.answer, 'recovered');

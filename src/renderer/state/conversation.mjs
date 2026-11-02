@@ -242,6 +242,29 @@ export function conversationReducer(state, action) {
       const next = appendItem(state, { kind: 'notice', message });
       return state.phase === 'fatal' ? { ...next, fatalMessage: message } : next;
     }
+    case 'run-started':
+      // core 从输入队列排空出的后续 run：显示用户当时排队的文字。
+      return {
+        ...appendItem(state, {
+          kind: 'user',
+          text: text(action.goal) || '（排队的输入）',
+          source: 'queue',
+        }),
+        lastAssistantText: '',
+        streaming: EMPTY_STREAMING,
+        loading: { visible: true, label: loadingLabels.running },
+      };
+    case 'steer':
+      if (action.outcome === 'injected') {
+        return appendItem(state, { kind: 'user', text: text(action.text), steer: 'injected' });
+      }
+      if (action.outcome === 'queued') {
+        return appendItem(state, {
+          kind: 'notice',
+          message: `回合已结束，已转入队列 #${text(action.id)}`,
+        });
+      }
+      return appendItem(state, { kind: 'notice', message: `未能插入：${text(action.message)}` });
     case 'session-switched':
       // 切换会话 = 新 engine；旧对话不显示（core 不重放历史，壳不自存副本）。
       return {
