@@ -3,10 +3,12 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { writeJsonAtomic } = require('./json-file');
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MODEL = 'gpt-4o-mini';
 const CONFIG_RELATIVE_PATH = path.join('.mako', 'mako.config.json');
+const API_KEY_PLACEHOLDER = '${MAKO_API_KEY}';
 const ANY_PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const APPROVAL_MODES = Object.freeze(['read-only', 'on-request', 'full-access']);
 
@@ -75,11 +77,56 @@ function choose(...values) {
   return '';
 }
 
-function resolveApiKey(config, env) {
-  if (Object.hasOwn(config, 'api_key')) {
-    throw new Error('config must not contain api_key; set MAKO_API_KEY in the environment');
+// api_key 在 config 里只是一条固定说明：key 永远来自 env 或 auth.json。
+function assertApiKeyField(config) {
+  if (!Object.hasOwn(config, 'api_key')) {
+    return;
   }
-  return env.MAKO_API_KEY ?? '';
+  if (config.api_key !== API_KEY_PLACEHOLDER) {
+    throw new Error(
+      `config field api_key must be exactly "${API_KEY_PLACEHOLDER}"; store the key in auth.json or MAKO_API_KEY`,
+    );
+  }
+}
+
+function normalizeBaseUrl(value, field = 'base_url') {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    throw new Error(`config field ${field} must be a non-empty URL`);
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    throw new Error(`config field ${field} must be a valid URL`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`config field ${field} must use http or https`);
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
+function normalizeModel(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    throw new Error('config field model must be a non-empty string');
+  }
+  return trimmed;
+}
+
+// 只更新非敏感模型字段；读-改-写保留未知字段与既有占位。
+function updateModelConfig(configPath, { baseUrl, model } = {}) {
+  const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
+  const normalizedModel = normalizeModel(model);
+  const config = readConfigFile(configPath);
+  assertApiKeyField(config);
+  const next = {
+    ...config,
+    base_url: normalizedBaseUrl,
+    model: normalizedModel,
+  };
+  writeJsonAtomic(configPath, next);
+  return next;
 }
 
 function loadConfig({
@@ -93,6 +140,7 @@ function loadConfig({
   }
 
   const fileConfig = readConfigFile(configPath);
+  assertApiKeyField(fileConfig);
   const config = {
     base_url: choose(
       expandEnv(stringField(fileConfig, 'base_url'), env),
@@ -127,7 +175,7 @@ function loadConfig({
     skill_enabled: booleanField(fileConfig, 'skill_enabled', true),
   };
 
-  return { config, apiKey: resolveApiKey(fileConfig, env), configPath };
+  return { config, configPath };
 }
 
 function booleanField(config, field, fallback) {
@@ -207,19 +255,16 @@ function toCoreConfig(config, { taskdir, approvalMode, workerPath } = {}) {
   return core;
 }
 
-function requireApiKey(apiKey) {
-  if (typeof apiKey !== 'string' || apiKey.trim() === '') {
-    throw new Error('缺少 API key；请通过环境变量 MAKO_API_KEY 提供');
-  }
-}
-
 module.exports = {
   APPROVAL_MODES,
+  API_KEY_PLACEHOLDER,
   DEFAULT_BASE_URL,
   defaultConfigPath,
   readConfigFile,
   DEFAULT_MODEL,
   loadConfig,
-  requireApiKey,
+  normalizeBaseUrl,
+  normalizeModel,
+  updateModelConfig,
   toCoreConfig,
 };
