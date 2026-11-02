@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { writeJsonAtomic } = require('./json-file');
 const { APPROVAL_MODES } = require('./config');
 
 // 会话登记表：只存壳自己定义的东西（名称、taskdir、创建时间、审批模式偏好），
@@ -30,13 +31,6 @@ function readJson(file) {
   } catch (err) {
     throw new Error(`invalid JSON in ${file}: ${err.message}`);
   }
-}
-
-function writeJsonAtomic(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  fs.renameSync(temp, file);
 }
 
 function normalizeEntry(entry) {

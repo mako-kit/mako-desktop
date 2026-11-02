@@ -99,7 +99,7 @@ function declareTypes(koffi) {
 // v8 图片帧编码器（design §3.3 / header v8 framing）：
 //   u32 count (LE)
 //   repeat: u8 kind | u16 mime_len (LE) | mime | u32 data_len (LE) | data
-// 空数组 → 4 字节全零帧。本轮只接空帧（接通文字入口），不接图片 UI。
+// 空数组 → 4 字节全零帧。
 function encodeImages(images = []) {
   if (!Array.isArray(images)) {
     throw new Error('images must be an array');
@@ -118,11 +118,13 @@ function encodeImages(images = []) {
       kind === 1
         ? Buffer.from(image.data || '', 'utf8') // inline: base64 文本字节
         : Buffer.from(image.path || '', 'utf8'); // path: UTF-8 路径
-    const meta = Buffer.alloc(1 + 2 + 4);
-    meta.writeUInt8(kind, 0);
-    meta.writeUInt16LE(mime.length, 1);
-    meta.writeUInt32LE(data.length, 3);
-    parts.push(meta, mime, data);
+    // 字段顺序严格按头文件：kind | mime_len | mime | data_len | data（data_len 在 mime 之后）。
+    const head = Buffer.alloc(1 + 2);
+    head.writeUInt8(kind, 0);
+    head.writeUInt16LE(mime.length, 1);
+    const dataLength = Buffer.alloc(4);
+    dataLength.writeUInt32LE(data.length, 0);
+    parts.push(head, mime, dataLength, data);
   }
   return Buffer.concat(parts);
 }

@@ -1,12 +1,12 @@
 # mako-desktop V1 · 壳能力接面 — Design
 
-> 依据 `requirements.md`。守则：壳零业务逻辑；core 是唯一真相；单 engine / 单活动 run / 同 OS 线程（全部 FFI 调用都在 main 进程 JS 线程）；只用既有 `ipcMain.handle` + `mako:message` 推送这一套 IPC；binding 不改。
+> 依据 `requirements.md`。守则：壳零业务逻辑；core 是唯一真相；单 engine / 单活动 run / 同 OS 线程（全部 FFI 调用都在 main 进程 JS 线程）；只用既有 `ipcMain.handle` + `mako:message` 推送这一套 IPC；binding 接口不变。
 
 ## 1. 模块划分（main 侧，CommonJS，与现有一致）
 
 | 模块 | 职责 | 状态 |
 |---|---|---|
-| `src/binding.js` | FFI 搬运 | 不改 |
+| `src/binding.js` | FFI 搬运 | 只修 `encodeImages` 帧字段顺序（接口不变） |
 | `src/session.js` | 单 taskdir 的 engine/run 生命周期 + poll 驱动 | 扩展：图片提交、steer、enqueue、队列、next_run 续跑 |
 | `src/session-registry.js` | 会话目录登记（id、name、taskdir、createdAt、approvalMode），存 `userData/sessions.json` | 新增 |
 | `src/session-manager.js` | 持有 registry + 唯一活动 `Session`；切换/新建/重配；把会话列表推给 renderer | 新增 |

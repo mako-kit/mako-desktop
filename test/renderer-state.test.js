@@ -195,3 +195,27 @@ test('a fatal notice fills the fatal panel message', () => {
   assert.equal(state.fatalMessage, 'engine failed');
   assert.equal(state.items.at(-1).kind, 'notice');
 });
+
+test('user messages keep attached image thumbnails but never paths or tokens', () => {
+  const state = reduce([
+    {
+      type: 'user',
+      text: 'look at this',
+      images: [{ token: 'secret-token', name: 'a.png', thumbnail: 'data:image/png;base64,AA', size: 3 }],
+    },
+  ]);
+  assert.deepEqual(state.items[0].images, [{ name: 'a.png', thumbnail: 'data:image/png;base64,AA' }]);
+  assert.equal(JSON.stringify(state).includes('secret-token'), false);
+});
+
+test('switching sessions clears the conversation and explains the missing history', () => {
+  const state = reduce([
+    { type: 'state', state: { phase: 'idle' } },
+    { type: 'user', text: 'old session text' },
+    { type: 'session-switched', sessionId: 's-2' },
+  ]);
+  assert.equal(state.items.length, 1);
+  assert.equal(state.items[0].kind, 'notice');
+  assert.match(state.items[0].message, /历史暂不可显示/);
+  assert.equal(state.phase, 'idle');
+});

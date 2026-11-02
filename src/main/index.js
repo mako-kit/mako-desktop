@@ -1,8 +1,11 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme } = require('electron');
 const { createBinding } = require('../binding');
+const { describeCapabilities } = require('../capabilities');
+const { IMAGE_EXTENSIONS, ImageTokens } = require('../images');
 const { loadConfig, requireApiKey } = require('../config');
 const { resolveCoreLibrary, resolveWorker } = require('../runtime-paths');
 const { SessionManager } = require('../session-manager');
@@ -10,8 +13,10 @@ const { SessionRegistry } = require('../session-registry');
 
 let window = null;
 let manager = null;
+let loadedConfig = null;
 let bootError = null;
 const diagnostics = [];
+const imageTokens = new ImageTokens();
 let rendererReady = false;
 let shuttingDown = false;
 const pendingMessages = [];
@@ -64,6 +69,7 @@ function boot() {
     const userDataDir = app.getPath('userData');
     const loaded = loadConfig({ userDataDir });
     requireApiKey(loaded.apiKey);
+    loadedConfig = loaded;
 
     const library = resolveCoreLibrary(runtimeSearch());
     if (!library.path) {
@@ -126,9 +132,10 @@ function registerIpc() {
     window.setBackgroundColor(backgroundColor);
   });
 
-  ipcMain.handle('mako:submit', (_event, text) => {
+  ipcMain.handle('mako:submit', (_event, text, imageTokenList) => {
     try {
-      requireSession().startTurn(text).catch((err) => postNotice(err.message));
+      const images = imageTokens.take(imageTokenList);
+      requireSession().startTurn(text, images).catch((err) => postNotice(err.message));
       return { ok: true };
     } catch (err) {
       postNotice(err.message);
@@ -168,10 +175,54 @@ function registerIpc() {
 
   ipcMain.handle('mako:state', () => (manager && manager.session ? manager.session.snapshot() : null));
 
+  handle('mako:pick-images', () => pickImages());
+  handle('mako:discard-image', (token) => {
+    imageTokens.discard(token);
+    return { ok: true };
+  });
+  handle('mako:capabilities-get', () => capabilitiesView());
   handle('mako:sessions-list', () => requireManager().list());
   handle('mako:sessions-create', (name) => requireManager().create(name));
   handle('mako:sessions-activate', (id) => requireManager().activate(id));
   handle('mako:sessions-approval', (id, mode) => requireManager().setApprovalMode(id, mode));
+}
+
+function capabilitiesView() {
+  if (!loadedConfig) {
+    return { ok: false, message: '配置未加载' };
+  }
+  return describeCapabilities(loadedConfig.config);
+}
+
+function thumbnailFor(filePath) {
+  try {
+    const image = nativeImage.createFromPath(filePath);
+    return image.isEmpty() ? '' : image.resize({ width: 160 }).toDataURL();
+  } catch (_err) {
+    return '';
+  }
+}
+
+async function pickImages() {
+  if (!loadedConfig || !loadedConfig.config.image_support) {
+    return { ok: false, message: '当前配置未开启图片输入：请在 ~/.mako/mako.config.json 设置 "image_support": true（模型需支持图片）' };
+  }
+  const result = await dialog.showOpenDialog(window, {
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: '图片', extensions: [...IMAGE_EXTENSIONS] }],
+  });
+  if (result.canceled) {
+    return { images: [] };
+  }
+  const images = result.filePaths.map((filePath) => {
+    const { token, mime } = imageTokens.register(filePath);
+    let size = 0;
+    try {
+      size = fs.statSync(filePath).size;
+    } catch (_err) {}
+    return { token, mime, size, name: path.basename(filePath), thumbnail: thumbnailFor(filePath) };
+  });
+  return { images };
 }
 
 function replayCurrentState() {

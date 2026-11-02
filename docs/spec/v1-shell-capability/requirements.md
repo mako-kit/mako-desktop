@@ -18,14 +18,14 @@
 | 能力 | binding 已具备，只差 UI | 需改 binding | 需 core 支持（只记录，不改 core） |
 |---|---|---|---|
 | 会话新建/切换/恢复、状态呈现 | `engineCreate`/`engineDestroy`/`taskStatus`/`resume` | 无 | K1 事件回放（历史查看） |
-| 图片输入 | `submitInput`/`continueTaskInput`/`encodeImages` | 无 | 无 |
+| 图片输入 | `submitInput`/`continueTaskInput` | **修 `encodeImages` 字段顺序**（MVP 只发空帧未暴露：`data_len` 误写在 mime 之前，非空 mime 时 core 报 `truncated image frame`） | 无 |
 | steer 三种去向、队列、next_run | `steer`/`enqueue`/`cancelQueued`/`queueSnapshot`/`nextRun`/`STEER_INJECTED` | 无 | K2 steer 注入后无对应事件（壳只能凭返回值标记） |
 | 审批 | `decide` + `need_confirm` 事件 | 无 | K3 按工具记住决定；K4 `need_confirm` 不带风险/影响说明 |
 | 工具结果卡片 | `action_result` 事件 | 无 | K5 错误无结构化 reason（worker 缺失只能靠启动自检提示） |
 | Skills/MCP 管理 | engine config 的 `mcp_servers`/`skill_dir` | 无 | K6 无“已装配能力”运行时查询 api |
 | 运行时定位 | `createBinding({ libraryPath })` 已接受显式路径 | 无（默认路径函数保留作开发兜底） | K7 无 `mako_abi_version()`（dogfood N8） |
 
-结论：**本期 binding 零改动**；全部工作在 main / preload / renderer / config。
+结论：binding 只有一处缺陷修复（`encodeImages` 帧字段顺序，按头文件 `kind | mime_len | mime | data_len | data`），接口不变；其余工作在 main / preload / renderer / config。
 
 ## 2. 功能需求
 

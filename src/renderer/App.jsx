@@ -4,6 +4,7 @@ import Conversation from './components/Conversation.jsx';
 import SessionPanel from './components/SessionPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import TitleBar from './components/TitleBar.jsx';
+import { useAttachments } from './hooks/useAttachments.js';
 import { useSessions } from './hooks/useSessions.js';
 import { useTheme } from './hooks/useTheme.js';
 import { phaseLabels, taskStatusLabel } from './lib/labels.mjs';
@@ -91,6 +92,7 @@ export default function App({ initialTheme }) {
   const noticeRef = useRef(appendNotice);
   noticeRef.current = appendNotice;
   const sessions = useSessions({ onNotice: (message) => noticeRef.current(message) });
+  const attachments = useAttachments({ onNotice: (message) => noticeRef.current(message) });
 
   function send() {
     if (submittingRef.current) {
@@ -102,12 +104,18 @@ export default function App({ initialTheme }) {
     }
     submittingRef.current = true;
     setDraft('');
-    dispatch({ type: 'user', text });
+    const images = attachments.takeAll();
+    dispatch({ type: 'user', text, images });
     dispatch({ type: 'loading', label: '思考中…' });
 
     let request;
     try {
-      request = Promise.resolve(window.mako.submit(text));
+      request = Promise.resolve(
+        window.mako.submit(
+          text,
+          images.map((image) => image.token),
+        ),
+      );
     } catch (err) {
       submittingRef.current = false;
       dispatch({ type: 'refresh-loading' });
@@ -250,6 +258,10 @@ export default function App({ initialTheme }) {
               actionDisabled={actionDisabled}
               canSubmit={canSubmit}
               inputRef={inputRef}
+              attachments={attachments.items}
+              imageSupport={attachments.imageSupport}
+              onAttach={attachments.pick}
+              onRemoveAttachment={attachments.remove}
             />
           </div>
         )}

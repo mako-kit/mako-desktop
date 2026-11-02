@@ -283,3 +283,38 @@ test('V1: two sessions keep separate taskdirs and the first continues after swit
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+const ONE_PIXEL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+test('V1: an image submitted with the goal reaches the model request', async () => {
+  const server = await startFakeModel(() => textReply('I see one pixel.'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-v1-image-'));
+  const imagePath = path.join(root, 'pixel.png');
+  fs.writeFileSync(imagePath, ONE_PIXEL_PNG);
+  const { manager } = makeManager({
+    server,
+    root,
+    mutateConfig: (config) => ({ ...config, image_support: true }),
+  });
+  try {
+    await manager.current().startTurn('describe the image', [
+      { kind: 'path', path: imagePath, mime: 'image/png' },
+    ]);
+    assert.equal(manager.current().snapshot().status, CODES.STATUS_DONE);
+    const body = JSON.stringify(server.requests[0].body.messages);
+    assert.match(body, /describe the image/);
+    assert.match(body, /data:image\/png;base64,/);
+
+    // 第二轮继续带图走 continue_task_input。
+    await manager.current().startTurn('and again', [{ kind: 'path', path: imagePath, mime: 'image/png' }]);
+    assert.equal(server.requests.length, 2);
+    assert.equal((JSON.stringify(server.requests[1].body.messages).match(/data:image\/png;base64,/g) || []).length, 2);
+  } finally {
+    manager.closeSession();
+    await server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

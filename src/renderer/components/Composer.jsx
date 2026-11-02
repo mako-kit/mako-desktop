@@ -1,3 +1,5 @@
+import AttachmentTray from './AttachmentTray.jsx';
+
 const actionLabels = {
   send: '发送',
   stop: '停止',
@@ -38,6 +40,10 @@ export default function Composer({
   actionDisabled,
   canSubmit,
   inputRef,
+  attachments = [],
+  imageSupport = false,
+  onAttach = () => {},
+  onRemoveAttachment = () => {},
 }) {
   function handleKeyDown(event) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -67,6 +73,7 @@ export default function Composer({
         onSubmit();
       }}
     >
+      <AttachmentTray items={attachments} onRemove={onRemoveAttachment} disabled={!canSubmit} />
       <textarea
         id="input"
         rows={2}
@@ -82,9 +89,10 @@ export default function Composer({
           id="attach-button"
           className="icon-button attach-button"
           type="button"
-          aria-label="添加上下文（暂未开放）"
-          title="添加上下文（暂未开放）"
-          disabled
+          aria-label={imageSupport ? '添加图片' : '添加图片（需在配置中开启 image_support）'}
+          title={imageSupport ? '添加图片' : '添加图片（需在 ~/.mako/mako.config.json 开启 image_support）'}
+          disabled={!imageSupport || !canSubmit}
+          onClick={onAttach}
         >
           <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M12 5v14M5 12h14" />

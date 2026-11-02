@@ -92,6 +92,31 @@ test('encodeImages frames a path image as kind=0 with length-prefixed fields', (
   assert.equal(frame.subarray(11).toString('utf8'), '/tmp/a.png');
 });
 
+test('encodeImages writes data_len after the mime bytes, as the header specifies', () => {
+  const { encodeImages } = require('../src/binding');
+  const frame = encodeImages([
+    { kind: 'path', path: '/tmp/a.png', mime: 'image/png' },
+    { kind: 'inline', data: 'QUJD', mime: 'image/gif' },
+  ]);
+  let offset = 0;
+  assert.equal(frame.readUInt32LE(offset), 2);
+  offset += 4;
+  const expected = [
+    [0, 'image/png', '/tmp/a.png'],
+    [1, 'image/gif', 'QUJD'],
+  ];
+  for (const [kind, mime, data] of expected) {
+    assert.equal(frame.readUInt8(offset), kind);
+    const mimeLength = frame.readUInt16LE(offset + 1);
+    assert.equal(frame.subarray(offset + 3, offset + 3 + mimeLength).toString('utf8'), mime);
+    offset += 3 + mimeLength;
+    const dataLength = frame.readUInt32LE(offset);
+    assert.equal(frame.subarray(offset + 4, offset + 4 + dataLength).toString('utf8'), data);
+    offset += 4 + dataLength;
+  }
+  assert.equal(offset, frame.length);
+});
+
 test('submit_input with an empty frame drives a run just like submit', async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-submit-input-'));
   const binding = createBinding();

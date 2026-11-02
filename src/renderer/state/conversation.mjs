@@ -224,7 +224,13 @@ export function conversationReducer(state, action) {
       return { ...state, loading: HIDDEN_LOADING };
     case 'user':
       return {
-        ...appendItem(state, { kind: 'user', text: action.text }),
+        ...appendItem(state, {
+          kind: 'user',
+          text: action.text,
+          ...(Array.isArray(action.images) && action.images.length > 0
+            ? { images: action.images.map(({ name, thumbnail }) => ({ name, thumbnail })) }
+            : {}),
+        }),
         lastAssistantText: '',
         streaming: EMPTY_STREAMING,
         loading: HIDDEN_LOADING,

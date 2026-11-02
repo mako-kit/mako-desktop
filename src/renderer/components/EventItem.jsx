@@ -17,6 +17,17 @@ export default function EventItem({ item, canConfirm, onDecide }) {
   if (item.kind === 'user') {
     return (
       <article className="event event-user">
+        {item.source === 'queue' ? <div className="event-tag">来自队列</div> : null}
+        {item.steer === 'injected' ? <div className="event-tag">已插入当前回合</div> : null}
+        {Array.isArray(item.images) && item.images.length > 0 ? (
+          <ul className="event-images">
+            {item.images.map((image, index) => (
+              <li key={`${image.name}-${index}`}>
+                {image.thumbnail ? <img src={image.thumbnail} alt={image.name} /> : <span>{image.name}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         <div className="event-body">{item.text}</div>
       </article>
     );
