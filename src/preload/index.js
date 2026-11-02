@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld(
     pickImages: () => ipcRenderer.invoke('mako:pick-images'),
     discardImage: (token) => ipcRenderer.invoke('mako:discard-image', token),
     getCapabilities: () => ipcRenderer.invoke('mako:capabilities-get'),
+    setCapabilityEnabled: (target, enabled) => ipcRenderer.invoke('mako:capabilities-set', target, enabled),
     listSessions: () => ipcRenderer.invoke('mako:sessions-list'),
     createSession: (name) => ipcRenderer.invoke('mako:sessions-create', name),
     activateSession: (id) => ipcRenderer.invoke('mako:sessions-activate', id),

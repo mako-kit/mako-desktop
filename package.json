@@ -9,7 +9,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "test": "node --test test/*.test.js",
-    "test:unit": "node --test test/binding.test.js test/config.test.js test/session-flow.test.js test/session-lifecycle.test.js test/session-queue.test.js test/session-manager.test.js test/runtime-paths.test.js test/images.test.js test/capabilities.test.js test/architecture.test.js test/renderer-state.test.js test/renderer-markdown.test.js",
+    "test:unit": "node --test test/binding.test.js test/config.test.js test/session-flow.test.js test/session-lifecycle.test.js test/session-queue.test.js test/session-manager.test.js test/runtime-paths.test.js test/images.test.js test/capabilities.test.js test/architecture.test.js test/renderer-state.test.js test/renderer-markdown.test.js test/renderer-bridge.test.js",
     "test:integration": "node --test test/integration.test.js",
     "smoke": "node test/smoke.js",
     "evidence": "electron test/electron-evidence.js"

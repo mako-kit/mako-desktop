@@ -517,3 +517,32 @@ test('V1: without a reachable worker the tool fails as an error result, matching
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('V1: a disabled MCP server is filtered out and the enabled flag never reaches core', () => {
+  const { toCoreConfig } = require('../src/config');
+  const paths = makeWorkspace('mako-v1-mcp-');
+  const binding = createBinding();
+  const shellConfig = {
+    taskdir: paths.taskdir,
+    workspace: paths.workspace,
+    base_url: 'http://127.0.0.1:1/v1',
+    model: 'fake',
+    mcp_servers: [{ name: 'off', command: 'definitely-not-a-binary', enabled: false }],
+    skill_dir: path.join(paths.root, 'no-such-skill'),
+    skill_enabled: false,
+  };
+  try {
+    // 原样（未剥除 enabled）交给 core 会被 deny_unknown_fields 拒绝——证明过滤是必要的。
+    assert.throws(
+      () =>
+        binding.engineCreate(
+          JSON.stringify({ taskdir: paths.taskdir, workspace_root: paths.workspace, mcp_servers: shellConfig.mcp_servers }),
+        ),
+      /enabled|unknown field/,
+    );
+    const engine = binding.engineCreate(JSON.stringify(toCoreConfig(shellConfig)));
+    binding.engineDestroy(engine);
+  } finally {
+    fs.rmSync(paths.root, { recursive: true, force: true });
+  }
+});

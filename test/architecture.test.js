@@ -106,6 +106,7 @@ const PRELOAD_INVOKE_CHANNELS = [
   'mako:pick-images',
   'mako:discard-image',
   'mako:capabilities-get',
+  'mako:capabilities-set',
   'mako:sessions-list',
   'mako:sessions-create',
   'mako:sessions-activate',

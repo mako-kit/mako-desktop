@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import ApprovalModeSelect from './components/ApprovalModeSelect.jsx';
+import CapabilitiesPanel from './components/CapabilitiesPanel.jsx';
 import Composer from './components/Composer.jsx';
 import DiagnosticBanner from './components/DiagnosticBanner.jsx';
 import Conversation from './components/Conversation.jsx';
@@ -8,6 +9,7 @@ import SessionPanel from './components/SessionPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import TitleBar from './components/TitleBar.jsx';
 import { useAttachments } from './hooks/useAttachments.js';
+import { useCapabilities } from './hooks/useCapabilities.js';
 import { useDiagnostics } from './hooks/useDiagnostics.js';
 import { useQueue } from './hooks/useQueue.js';
 import { useSessions } from './hooks/useSessions.js';
@@ -106,6 +108,7 @@ export default function App({ initialTheme }) {
   const attachments = useAttachments({ onNotice: (message) => noticeRef.current(message) });
   const queue = useQueue({ onNotice: (message) => noticeRef.current(message) });
   const diagnostics = useDiagnostics();
+  const capabilities = useCapabilities({ onNotice: (message) => noticeRef.current(message) });
   const workerMissing = diagnostics.some((item) => item.code === 'worker-missing');
 
   // 运行中输入的两种去向：steer 插入当前回合（结果由 main 推送 steer 消息显示），或排队。
@@ -273,11 +276,14 @@ export default function App({ initialTheme }) {
         themePreference={themePreference}
         onThemeChange={setThemePreference}
         settingsExtra={
-          <ApprovalModeSelect
-            session={sessions.active}
-            pending={sessions.pendingReconfigure}
-            onChange={(id, mode) => sessions.setApprovalMode(id, mode)}
-          />
+          <>
+            <ApprovalModeSelect
+              session={sessions.active}
+              pending={sessions.pendingReconfigure}
+              onChange={(id, mode) => sessions.setApprovalMode(id, mode)}
+            />
+            <CapabilitiesPanel view={capabilities.view} onToggle={capabilities.setEnabled} />
+          </>
         }
         sessionsSlot={
           <SessionPanel

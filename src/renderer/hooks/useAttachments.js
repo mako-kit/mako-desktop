@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { subscribeMessages } from '../lib/message-bridge.js';
 
 // 待发送的图片附件：renderer 只持有 main 发的 token + 缩略图，拿不到也传不出文件路径。
 export function useAttachments({ onNotice }) {
@@ -6,6 +7,11 @@ export function useAttachments({ onNotice }) {
   const [imageSupport, setImageSupport] = useState(false);
 
   useEffect(() => {
+    const unsubscribe = subscribeMessages((message) => {
+      if (message && message.type === 'capabilities') {
+        setImageSupport(Boolean(message.imageSupport));
+      }
+    });
     Promise.resolve(window.mako.getCapabilities?.())
       .then((result) => {
         if (result && result.ok !== false) {
@@ -13,6 +19,7 @@ export function useAttachments({ onNotice }) {
         }
       })
       .catch(() => {});
+    return unsubscribe;
   }, []);
 
   const pick = useCallback(async () => {

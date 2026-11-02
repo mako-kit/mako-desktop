@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme } = require('electron');
 const { createBinding } = require('../binding');
-const { describeCapabilities } = require('../capabilities');
+const { describeCapabilities, setCapabilityEnabled } = require('../capabilities');
 const { IMAGE_EXTENSIONS, ImageTokens } = require('../images');
 const { loadConfig, requireApiKey } = require('../config');
 const { resolveCoreLibrary, resolveWorker, workerDiagnostic } = require('../runtime-paths');
@@ -184,6 +184,19 @@ function registerIpc() {
     return { ok: true };
   });
   handle('mako:capabilities-get', () => capabilitiesView());
+  handle('mako:capabilities-set', (target, enabled) => {
+    if (!loadedConfig) {
+      return { ok: false, message: '配置未加载' };
+    }
+    setCapabilityEnabled(loadedConfig.configPath, target, enabled);
+    // 写回共享配置后重读，保证 core 拿到的就是文件里的状态（单一配置源）。
+    loadedConfig = loadConfig({ userDataDir: app.getPath('userData') });
+    const current = requireManager();
+    current.updateLoaded(loadedConfig);
+    const applied = current.reconfigure();
+    post({ type: 'capabilities', ...capabilitiesView() });
+    return { ok: applied.ok !== false, applied: Boolean(applied.applied), message: applied.message };
+  });
   handle('mako:sessions-list', () => requireManager().list());
   handle('mako:sessions-create', (name) => requireManager().create(name));
   handle('mako:sessions-activate', (id) => requireManager().activate(id));
