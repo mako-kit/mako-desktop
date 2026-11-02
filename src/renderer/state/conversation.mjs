@@ -9,12 +9,14 @@ const EMPTY_STREAMING = Object.freeze({ runId: null, text: '' });
 
 export const initialConversationState = {
   phase: 'starting',
+  runtimeState: null,
+  runtimeStale: false,
+  startupIssue: null,
   items: [],
   nextId: 1,
   lastAssistantText: '',
   streaming: EMPTY_STREAMING,
   loading: HIDDEN_LOADING,
-  fatalMessage: '',
   emptyStateDismissed: false,
 };
 
@@ -59,6 +61,10 @@ function replaceItem(items, index, item) {
 
 function text(value) {
   return value === undefined || value === null ? '' : String(value);
+}
+
+function hasOwn(object, key) {
+  return Boolean(object) && Object.prototype.hasOwnProperty.call(object, key);
 }
 
 function clearStreaming(state) {
@@ -163,14 +169,18 @@ function handleEvent(state, envelope) {
     const source = state.items.find(
       (item) => item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
     );
+    const result = {
+      kind: 'result',
+      callId: event.call_id,
+      tool: source ? source.tool : '',
+      isError: Boolean(event.is_error),
+      summary: text(event.summary),
+    };
+    if (hasOwn(event, 'error_reason') && event.error_reason !== null) {
+      result.errorReason = text(event.error_reason);
+    }
     return {
-      ...appendItem(state, {
-        kind: 'result',
-        callId: event.call_id,
-        tool: source ? source.tool : '',
-        isError: Boolean(event.is_error),
-        summary: text(event.summary),
-      }),
+      ...appendItem(state, result),
       loading: thinkingLoading(state),
     };
   }
@@ -188,8 +198,18 @@ function handleEvent(state, envelope) {
   }
 
   if (event.type === 'error') {
+    const error = { kind: 'error', message: text(event.message) };
+    if (hasOwn(event, 'reason') && event.reason !== null) {
+      error.reason = text(event.reason);
+    }
+    if (hasOwn(event, 'retryable')) {
+      error.retryable = event.retryable !== false;
+    }
+    if (hasOwn(event, 'http_status') && event.http_status !== null) {
+      error.httpStatus = event.http_status;
+    }
     return {
-      ...clearStreaming(appendItem(state, { kind: 'error', message: text(event.message) })),
+      ...clearStreaming(appendItem(state, error)),
       loading: HIDDEN_LOADING,
     };
   }
@@ -202,13 +222,26 @@ export function conversationReducer(state, action) {
     case 'state': {
       const phase = (action.state && action.state.phase) || 'starting';
       const loading = loadingFor(phase);
-      return {
+      const next = {
         ...state,
         phase,
         items: phase === 'running' ? state.items : lockConfirmItems(state.items),
         loading,
         emptyStateDismissed: state.emptyStateDismissed || loading.visible,
       };
+      if (hasOwn(action.state, 'runtimeState')) {
+        next.runtimeState = action.state.runtimeState;
+      }
+      if (hasOwn(action.state, 'runtimeStale')) {
+        next.runtimeStale = Boolean(action.state.runtimeStale);
+      }
+      if (hasOwn(action.state, 'startupIssue')) {
+        next.startupIssue =
+          action.state.startupIssue && typeof action.state.startupIssue === 'object'
+            ? { ...action.state.startupIssue }
+            : null;
+      }
+      return next;
     }
     case 'loading':
       return {
@@ -243,8 +276,7 @@ export function conversationReducer(state, action) {
       return handleEvent(state, action.envelope);
     case 'notice': {
       const message = text(action.message);
-      const next = appendItem(state, { kind: 'notice', message });
-      return state.phase === 'fatal' ? { ...next, fatalMessage: message } : next;
+      return appendItem(state, { kind: 'notice', message });
     }
     case 'run-started':
       // core 从输入队列排空出的后续 run：显示用户当时排队的文字。

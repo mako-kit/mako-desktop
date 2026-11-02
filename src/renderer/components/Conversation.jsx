@@ -11,6 +11,10 @@ export default function Conversation({
   conversationRef,
   approvalModeLabel = '',
   workerMissing = false,
+  onConfigure = () => {},
+  onRetry = () => {},
+  retryPending = false,
+  retryUnavailable = false,
 }) {
   return (
     <main
@@ -36,6 +40,10 @@ export default function Conversation({
           onDecide={onDecide}
           approvalModeLabel={approvalModeLabel}
           workerMissing={workerMissing}
+          onConfigure={onConfigure}
+          onRetry={onRetry}
+          retryPending={retryPending}
+          retryUnavailable={retryUnavailable}
         />
       ))}
 

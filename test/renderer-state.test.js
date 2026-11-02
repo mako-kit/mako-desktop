@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 
 let conversationReducer;
 let initialConversationState;
+let errors;
 
 test.before(async () => {
   const module = await import(
@@ -14,6 +15,9 @@ test.before(async () => {
   );
   conversationReducer = module.conversationReducer;
   initialConversationState = module.initialConversationState;
+  errors = await import(
+    pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'lib', 'errors.mjs')).href
+  );
 });
 
 function reduce(actions) {
@@ -189,11 +193,135 @@ test('loading survives tool waits but yields to assistant text and confirmations
   assert.equal(state.loading.visible, false);
 });
 
-test('a fatal notice fills the fatal panel message', () => {
-  let state = reduce([{ type: 'state', state: { phase: 'fatal' } }]);
+test('startup state carries runtime issue fields and no detached fatal message', () => {
+  let state = reduce([
+    {
+      type: 'state',
+      state: {
+        phase: 'fatal',
+        runtimeState: 'needs-credential',
+        runtimeStale: true,
+        startupIssue: { kind: 'needs-credential', message: 'missing credential' },
+      },
+    },
+  ]);
+  assert.equal(state.runtimeState, 'needs-credential');
+  assert.equal(state.runtimeStale, true);
+  assert.deepEqual(state.startupIssue, {
+    kind: 'needs-credential',
+    message: 'missing credential',
+  });
   state = conversationReducer(state, { type: 'notice', message: 'engine failed' });
-  assert.equal(state.fatalMessage, 'engine failed');
-  assert.equal(state.items.at(-1).kind, 'notice');
+  assert.deepEqual(
+    state.items.map((item) => item.kind),
+    ['notice'],
+  );
+  assert.equal('fatalMessage' in state, false);
+});
+
+test('K5 error fields enter reducer state untouched', () => {
+  const state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    event('error', {
+      message: 'invalid credential',
+      reason: 'auth_failed',
+      retryable: false,
+      http_status: 401,
+    }),
+  ]);
+  const item = state.items.at(-1);
+  assert.equal(item.kind, 'error');
+  assert.equal(item.message, 'invalid credential');
+  assert.equal(item.reason, 'auth_failed');
+  assert.equal(item.retryable, false);
+  assert.equal(item.httpStatus, 401);
+  assert.equal(errors.hasStructuredError(item), true);
+});
+
+test('an old core error has no fabricated reason or HTTP status', () => {
+  const state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    event('error', { message: 'legacy failure' }),
+  ]);
+  const item = state.items.at(-1);
+  assert.equal(item.kind, 'error');
+  assert.equal(item.message, 'legacy failure');
+  assert.equal('reason' in item, false);
+  assert.equal('retryable' in item, false);
+  assert.equal('httpStatus' in item, false);
+  assert.equal(errors.hasStructuredError(item), false);
+});
+
+test('K5 result error_reason enters reducer state without guessing', () => {
+  const state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    event('need_confirm', { call_id: 'c1', tool: 'write_file', args: {} }),
+    event('action_result', {
+      call_id: 'c1',
+      is_error: true,
+      summary: 'write failed',
+      error_reason: 'tool_failed',
+    }),
+  ]);
+  const result = state.items.find((item) => item.kind === 'result');
+  assert.equal(result.errorReason, 'tool_failed');
+  assert.equal(result.isError, true);
+});
+
+test('an old core result has no errorReason field', () => {
+  const state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    event('action_result', { call_id: 'c1', is_error: true, summary: 'write failed' }),
+  ]);
+  const result = state.items.find((item) => item.kind === 'result');
+  assert.equal('errorReason' in result, false);
+  assert.equal(result.summary, 'write failed');
+});
+
+test('error action layout follows reason family and retryable', () => {
+  assert.deepEqual(errors.errorActionLayout('auth_failed', false), {
+    primary: 'config',
+    retryDisabled: true,
+  });
+  assert.deepEqual(errors.errorActionLayout('rate_limited', undefined), {
+    primary: 'retry',
+    retryDisabled: false,
+  });
+  assert.deepEqual(errors.errorActionLayout(undefined, undefined), {
+    primary: 'retry',
+    retryDisabled: false,
+  });
+  assert.deepEqual(errors.errorActionLayout('rate_limited', false), {
+    primary: 'retry',
+    retryDisabled: true,
+  });
+});
+
+test('startup action layout makes retry primary for read-only config failures', () => {
+  assert.deepEqual(errors.startupActionLayout('config-fatal', 'config-fatal'), {
+    primary: 'retry',
+    retryDisabled: false,
+  });
+  assert.deepEqual(errors.startupActionLayout('needs-credential', 'needs-credential'), {
+    primary: 'config',
+    retryDisabled: false,
+  });
+  assert.deepEqual(errors.startupActionLayout('runtime-fatal', 'auth_failed', false), {
+    primary: 'config',
+    retryDisabled: true,
+  });
+  assert.deepEqual(errors.startupActionLayout('runtime-fatal', 'rate_limited'), {
+    primary: 'retry',
+    retryDisabled: false,
+  });
+});
+
+test('error reason labels cover K5 and keep unknown enums unchanged', () => {
+  assert.equal(errors.errorReasonLabel('missing_key'), '未配置密钥');
+  assert.equal(errors.errorReasonLabel('context_length_exceeded'), '上下文超出上限');
+  assert.equal(errors.errorReasonLabel('future_reason'), 'future_reason');
+  assert.equal(errors.errorReasonLabel(''), '');
+  assert.equal(errors.connectionKindLabel('auth_failed'), '认证失败');
 });
 
 test('user messages keep attached image thumbnails but never paths or tokens', () => {

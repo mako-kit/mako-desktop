@@ -322,7 +322,10 @@ class RuntimeController {
           RUNTIME_FAILURE_REASONS.has(event.reason)
         ) {
           this.emit(next);
-          this.setRuntimeFatal(event.reason, event.message || '模型调用失败');
+          this.setRuntimeFatal(event.reason, event.message || '模型调用失败', {
+            retryable: event.retryable,
+            httpStatus: event.http_status,
+          });
           return;
         }
       } else if (event?.type === 'action_result' && event.is_error) {
@@ -336,12 +339,22 @@ class RuntimeController {
     this.publish({ type: 'notice', message });
   }
 
-  setRuntimeFatal(kind, message) {
+  setRuntimeFatal(kind, message, details = {}) {
     this.runtimeState = RUNTIME_STATES.RUNTIME_FATAL;
     this.startupIssue = {
       kind: typeof kind === 'string' && kind ? kind : RUNTIME_STATES.RUNTIME_FATAL,
       message: this.safe(message || '运行时不可用'),
     };
+    if (hasOwn(details, 'retryable') && details.retryable !== undefined) {
+      this.startupIssue.retryable = details.retryable !== false;
+    }
+    if (
+      hasOwn(details, 'httpStatus') &&
+      details.httpStatus !== undefined &&
+      details.httpStatus !== null
+    ) {
+      this.startupIssue.httpStatus = details.httpStatus;
+    }
     this.publishState();
   }
 

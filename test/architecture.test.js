@@ -164,6 +164,49 @@ test('markdown keeps sanitization and user messages stay plain text', () => {
   assert.equal(userBranch.includes('MarkdownBody'), false);
 });
 
+test('the model access panel keeps the typed key ephemeral', () => {
+  const panel = read('src', 'renderer', 'components', 'ModelAccessPanel.jsx');
+  for (const forbidden of [
+    'localStorage',
+    'sessionStorage',
+    'indexedDB',
+    'navigator.clipboard',
+    'URLSearchParams',
+  ]) {
+    assert.equal(panel.includes(forbidden), false, forbidden);
+  }
+  assert.match(panel, /type=\{showKey \? 'text' : 'password'\}/);
+  assert.match(panel, /disabled=\{editingDisabled \|\| envPreferred\}/);
+  assert.match(panel, /setKey\(''\)/);
+  assert.match(panel, /data-model-reveal="config"/);
+  assert.match(panel, /data-model-reveal="auth"/);
+  assert.match(panel, /data-model-test=/);
+  assert.match(panel, /data-model-save=/);
+  assert.match(panel, /readOnly/);
+  assert.equal(panel.includes('MAKO_API_KEY'), false);
+  assert.equal(panel.includes('api_key'), false);
+  assert.equal(panel.includes('process.env'), false);
+});
+
+test('startup failures stay inside the shared chat column and keep errors structured', () => {
+  const app = read('src', 'renderer', 'App.jsx');
+  const styles = read('src', 'renderer', 'styles.css');
+  const events = read('src', 'renderer', 'components', 'EventItem.jsx');
+
+  assert.equal(app.includes('fatal-panel'), false);
+  assert.equal(styles.includes('.fatal-panel'), false);
+  assert.ok(app.includes('<StartupIssue'));
+  assert.ok(app.includes('<Conversation'));
+  assert.match(app, /runtimeState === 'ready'/);
+
+  assert.match(events, /errorReasonLabel/);
+  assert.match(events, /errorActionLayout/);
+  assert.match(events, /hasStructuredError/);
+  assert.match(events, /core 版本过旧，缺少结构化错误原因/);
+  assert.equal(events.includes('message.includes'), false);
+  assert.equal(events.includes('summary.includes'), false);
+});
+
 test('dev and production CSP stay separated', () => {
   const config = read('electron.vite.config.mjs');
   const dev = config.match(/const DEV_CSP = \[([\s\S]*?)\]\.join/)[1];

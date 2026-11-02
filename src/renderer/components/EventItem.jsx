@@ -1,4 +1,6 @@
 import MarkdownBody from './MarkdownBody.jsx';
+import ErrorActions from './ErrorActions.jsx';
+import { errorActionLayout, errorReasonLabel, hasStructuredError } from '../lib/errors.mjs';
 
 function formatArgs(args) {
   try {
@@ -28,7 +30,17 @@ function ArgsBlock({ args }) {
   );
 }
 
-export default function EventItem({ item, canConfirm, onDecide, approvalModeLabel = '', workerMissing = false }) {
+export default function EventItem({
+  item,
+  canConfirm,
+  onDecide,
+  approvalModeLabel = '',
+  workerMissing = false,
+  onConfigure = () => {},
+  onRetry = () => {},
+  retryPending = false,
+  retryUnavailable = false,
+}) {
   if (item.kind === 'user') {
     return (
       <article className="event event-user">
@@ -108,6 +120,10 @@ export default function EventItem({ item, canConfirm, onDecide, approvalModeLabe
 
   if (item.kind === 'result') {
     const className = item.isError ? 'event event-result event-error' : 'event event-result';
+    const hasErrorReason =
+      Object.prototype.hasOwnProperty.call(item, 'errorReason') &&
+      item.errorReason !== undefined &&
+      item.errorReason !== null;
     return (
       <article className={className} data-call-id={item.callId} data-result={item.isError ? 'error' : 'ok'}>
         <EventLabel>
@@ -115,6 +131,14 @@ export default function EventItem({ item, canConfirm, onDecide, approvalModeLabe
           {item.tool ? <span className="event-meta"> · {item.tool}</span> : null}
         </EventLabel>
         <div className="event-body">{item.summary}</div>
+        {item.isError && hasErrorReason ? (
+          <div className="error-detail">
+            <span>原因：{errorReasonLabel(item.errorReason) || '未知原因'}</span>
+          </div>
+        ) : null}
+        {item.isError && !hasErrorReason ? (
+          <div className="event-hint">core 版本过旧，缺少结构化错误原因</div>
+        ) : null}
         {item.isError && workerMissing ? (
           <div className="event-hint">可能原因：未找到 mako-worker（见顶部提示）</div>
         ) : null}
@@ -131,10 +155,29 @@ export default function EventItem({ item, canConfirm, onDecide, approvalModeLabe
   }
 
   if (item.kind === 'error') {
+    const structured = hasStructuredError(item);
+    const layout = errorActionLayout(item.reason, item.retryable);
     return (
       <article className="event event-error">
         <EventLabel>错误</EventLabel>
         <div className="event-body">{item.message}</div>
+        {structured ? (
+          <div className="error-detail">
+            <span>原因：{errorReasonLabel(item.reason)}</span>
+            {item.httpStatus !== undefined && item.httpStatus !== null ? (
+              <span className="event-meta">HTTP {item.httpStatus}</span>
+            ) : null}
+          </div>
+        ) : (
+          <div className="event-hint">core 版本过旧，缺少结构化错误原因</div>
+        )}
+        <ErrorActions
+          primary={layout.primary}
+          retryDisabled={layout.retryDisabled || retryUnavailable}
+          retryPending={retryPending}
+          onConfigure={onConfigure}
+          onRetry={onRetry}
+        />
       </article>
     );
   }

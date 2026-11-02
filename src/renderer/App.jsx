@@ -4,9 +4,11 @@ import CapabilitiesPanel from './components/CapabilitiesPanel.jsx';
 import Composer from './components/Composer.jsx';
 import DiagnosticBanner from './components/DiagnosticBanner.jsx';
 import Conversation from './components/Conversation.jsx';
+import ModelAccessPanel from './components/ModelAccessPanel.jsx';
 import QueuePanel from './components/QueuePanel.jsx';
 import SessionPanel from './components/SessionPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
+import StartupIssue from './components/StartupIssue.jsx';
 import TitleBar from './components/TitleBar.jsx';
 import { useAttachments } from './hooks/useAttachments.js';
 import { useCapabilities } from './hooks/useCapabilities.js';
@@ -26,6 +28,8 @@ export default function App({ initialTheme }) {
   const [state, dispatch] = useReducer(conversationReducer, initialConversationState);
   const [draft, setDraft] = useState('');
   const [actionPending, setActionPending] = useState(false);
+  const [modelPanelOpen, setModelPanelOpen] = useState(false);
+  const [modelRetryPending, setModelRetryPending] = useState(false);
   const { preference: themePreference, setPreference: setThemePreference } = useTheme(initialTheme);
 
   const inputRef = useRef(null);
@@ -34,10 +38,24 @@ export default function App({ initialTheme }) {
   const actionPendingRef = useRef(false);
   const decidedRef = useRef(new Set());
 
-  const { phase, items, streaming, loading, fatalMessage, emptyStateDismissed } = state;
+  const {
+    phase,
+    items,
+    streaming,
+    loading,
+    emptyStateDismissed,
+    runtimeState,
+    runtimeStale,
+    startupIssue,
+  } = state;
   const busy = phase === 'running' || phase === 'cancelling' || phase === 'recovering';
   const fatal = phase === 'fatal';
-  const canSubmit = !busy && !fatal && phase !== 'starting' && phase !== 'needs-resume';
+  const canSubmit =
+    runtimeState === 'ready' &&
+    !busy &&
+    !fatal &&
+    phase !== 'starting' &&
+    phase !== 'needs-resume';
   const running = phase === 'running';
   const canType = canSubmit || running;
   const actionMode = busy ? 'stop' : phase === 'needs-resume' ? 'resume' : 'send';
@@ -264,6 +282,38 @@ export default function App({ initialTheme }) {
     request.catch((err) => appendNotice(errorMessage(err)));
   }
 
+  async function retryModel() {
+    if (modelRetryPending) {
+      return;
+    }
+    setModelRetryPending(true);
+    try {
+      const result = await window.mako.retryModelAccess();
+      if (result && result.action === 'requires-cancel') {
+        appendNotice(result.message || '当前回合仍在进行，请先停止后再重试');
+        return;
+      }
+      if (!result || result.ok === false) {
+        appendNotice(result?.message || '重试失败');
+        return;
+      }
+      if (result.action === 'restarted') {
+        appendNotice(result.message || '运行时已重建；core 不重放历史');
+        return;
+      }
+      if (result.action === 'submitted') {
+        appendNotice(result.message || '已重放最近目标');
+        if (result.imagesDropped) {
+          appendNotice('图片需重新附加');
+        }
+      }
+    } catch (err) {
+      appendNotice(errorMessage(err));
+    } finally {
+      setModelRetryPending(false);
+    }
+  }
+
   return (
     <div className="app-shell">
       <TitleBar
@@ -299,48 +349,58 @@ export default function App({ initialTheme }) {
         }
       />
       <div className="workspace">
-        {fatal ? (
-          <section id="fatal-panel" className="fatal-panel">
-            <h2>无法启动</h2>
-            <p>{fatalMessage}</p>
-          </section>
-        ) : (
-          <div className="chat-column">
-            <DiagnosticBanner diagnostics={diagnostics} />
-            <Conversation
-              items={items}
-              streaming={streaming}
-              loading={loading}
-              emptyStateDismissed={emptyStateDismissed}
-              canConfirm={phase === 'running'}
-              onDecide={decide}
-              approvalModeLabel={approvalModeLabels[sessions.active?.approvalMode] || ''}
-              workerMissing={workerMissing}
-              conversationRef={conversationRef}
-            />
-            <QueuePanel items={queue.items} onCancel={queue.cancel} />
-            <Composer
-              draft={draft}
-              onDraftChange={setDraft}
-              onSubmit={send}
-              onStop={stop}
-              onResume={resume}
-              actionMode={actionMode}
-              actionDisabled={actionDisabled}
-              canSubmit={canSubmit}
-              canType={canType}
-              running={running}
-              onSteer={steer}
-              onEnqueue={enqueue}
-              inputRef={inputRef}
-              attachments={attachments.items}
-              imageSupport={attachments.imageSupport}
-              onAttach={attachments.pick}
-              onRemoveAttachment={attachments.remove}
-            />
-          </div>
-        )}
+        <div className="chat-column">
+          <DiagnosticBanner diagnostics={diagnostics} />
+          <StartupIssue
+            issue={startupIssue}
+            runtimeState={runtimeState}
+            runtimeStale={runtimeStale}
+            retryPending={modelRetryPending}
+            retryUnavailable={busy || modelRetryPending}
+            onConfigure={() => setModelPanelOpen(true)}
+            onRetry={retryModel}
+          />
+          <Conversation
+            items={items}
+            streaming={streaming}
+            loading={loading}
+            emptyStateDismissed={emptyStateDismissed || Boolean(startupIssue)}
+            canConfirm={phase === 'running'}
+            onDecide={decide}
+            approvalModeLabel={approvalModeLabels[sessions.active?.approvalMode] || ''}
+            workerMissing={workerMissing}
+            conversationRef={conversationRef}
+            onConfigure={() => setModelPanelOpen(true)}
+            onRetry={retryModel}
+            retryPending={modelRetryPending}
+            retryUnavailable={busy || modelRetryPending}
+          />
+          <QueuePanel items={queue.items} onCancel={queue.cancel} />
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            onSubmit={send}
+            onStop={stop}
+            onResume={resume}
+            actionMode={actionMode}
+            actionDisabled={actionDisabled}
+            canSubmit={canSubmit}
+            canType={canType}
+            running={running}
+            onSteer={steer}
+            onEnqueue={enqueue}
+            inputRef={inputRef}
+            attachments={attachments.items}
+            imageSupport={attachments.imageSupport}
+            onAttach={attachments.pick}
+            onRemoveAttachment={attachments.remove}
+          />
+        </div>
       </div>
+      <ModelAccessPanel
+        open={modelPanelOpen}
+        onClose={() => setModelPanelOpen(false)}
+      />
     </div>
   );
 }

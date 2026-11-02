@@ -21,7 +21,6 @@
   --code-bg: #0a0a0a;
   --code-text: #c7c7cc;
   --button-hover: #262626;
-  --fatal-bg: #261c1e;
   --selection: rgba(124, 212, 176, 0.25);
   --spinner-track: #3a3a3c;
   --composer-shadow: 0 14px 38px rgba(0, 0, 0, 0.26), 0 3px 10px rgba(0, 0, 0, 0.16);
@@ -51,7 +50,6 @@
   --code-bg: #f4f4f4;
   --code-text: #2b2b2e;
   --button-hover: #e5e5e7;
-  --fatal-bg: #fff1f1;
   --selection: rgba(19, 121, 91, 0.18);
   --spinner-track: #d8d8da;
   --composer-shadow: 0 12px 34px rgba(28, 28, 27, 0.09), 0 2px 8px rgba(28, 28, 27, 0.05);
@@ -733,25 +731,198 @@ select:focus-visible {
   background: var(--danger-soft);
 }
 
-.fatal-panel {
-  grid-row: 1;
-  grid-column: 1;
-  align-self: center;
-  justify-self: center;
-  max-width: 560px;
-  padding: 28px;
-  border-radius: 16px;
-  background: var(--fatal-bg);
+.startup-issue {
+  margin-bottom: 16px;
+  padding: 14px 16px;
 }
 
-.fatal-panel h2 {
-  margin: 0 0 8px;
+.startup-title {
+  margin: 0 0 6px;
+  font-size: 15px;
 }
 
-.fatal-panel p {
-  margin: 0;
+.error-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 8px;
   color: var(--danger);
+  font-size: 12px;
+}
+
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.model-access-backdrop {
+  position: fixed;
+  inset: 40px 0 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(18px, 5vh, 56px) 24px 24px;
+  background: rgba(0, 0, 0, 0.26);
+}
+
+[data-theme='light'] .model-access-backdrop {
+  background: rgba(28, 28, 27, 0.14);
+}
+
+.model-access-panel {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 88px);
+  overflow-y: auto;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--popover-shadow);
+}
+
+.model-access-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.model-access-header h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.model-access-subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.model-access-close {
+  flex: 0 0 auto;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.model-field {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.model-field > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.model-field input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--panel-strong);
+  color: var(--text);
+}
+
+.model-field input:focus-visible,
+.model-key-toggle:focus-visible,
+.model-path-button:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+}
+
+.model-field input:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.model-key-row {
+  display: flex;
+  gap: 8px;
+}
+
+.model-key-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-key-toggle {
+  flex: 0 0 auto;
+  padding: 0 12px;
+}
+
+.model-key-hint {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.model-paths {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--panel-strong);
+}
+
+.model-path-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.model-path-row code {
+  overflow: hidden;
+  color: var(--muted);
+  font: 11px/1.5 'SFMono-Regular', Consolas, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.model-path-button {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.model-feedback {
+  margin-top: 12px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--event-subtle-bg);
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.model-feedback.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.model-feedback.success {
+  background: var(--confirm-bg);
+  color: var(--text);
+}
+
+.model-feedback.warning {
+  background: var(--confirm-bg);
+  color: var(--danger);
+}
+
+.model-access-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
 }
 
 .sidebar-bottom {
