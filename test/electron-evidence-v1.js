@@ -36,6 +36,15 @@ function record(line) {
 }
 
 function post(message) {
+  if (message.type === 'state') {
+    // V1 证据直接驱动 SessionManager；补齐 React shell 从 RuntimeController 获得的启动字段。
+    message = {
+      runtimeState: 'ready',
+      runtimeStale: false,
+      startupIssue: null,
+      ...message,
+    };
+  }
   if (message.type === 'event') {
     const event = message.envelope.event;
     let extra = '';
@@ -79,7 +88,12 @@ function registerIpc({ manager, tokens, imagePath, capabilities }) {
     return { ok: true };
   });
   handle('mako:resume', () => ({ ok: true }));
-  ipcMain.handle('mako:state', () => manager.current().snapshot());
+  ipcMain.handle('mako:state', () => ({
+    ...manager.current().snapshot(),
+    runtimeState: 'ready',
+    runtimeStale: false,
+    startupIssue: null,
+  }));
   handle('mako:steer', (text) => {
     const result = manager.current().steer(text);
     post({ type: 'steer', text: text.trim(), ...result });
@@ -139,9 +153,18 @@ function loadRenderer() {
     win = new BrowserWindow({
       width: 1100,
       height: 820,
-      show: true,
+      show: false,
+      focusable: false,
+      skipTaskbar: true,
+      paintWhenInitiallyHidden: true,
       title: 'mako v1 evidence',
-      webPreferences: { preload: PRELOAD_PATH, contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: {
+        preload: PRELOAD_PATH,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+      },
     });
     win.webContents.on('did-finish-load', () => {
       rendererReady = true;
@@ -302,6 +325,7 @@ async function run() {
 
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
+  app.dock?.hide();
   try {
     await run();
     record('V1 CLOSED LOOP OK');

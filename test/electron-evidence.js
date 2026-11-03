@@ -38,6 +38,14 @@ function sendToRenderer(message) {
   if (!rendererReady || !evidenceWindow || evidenceWindow.isDestroyed()) {
     return;
   }
+  if (message.type === 'state') {
+    message = {
+      runtimeState: 'ready',
+      runtimeStale: false,
+      startupIssue: null,
+      ...message,
+    };
+  }
   evidenceWindow.webContents.send('mako:message', message);
 }
 
@@ -55,7 +63,10 @@ function loadRenderer() {
       height: 760,
       minWidth: 720,
       minHeight: 520,
-      show: true,
+      show: false,
+      focusable: false,
+      skipTaskbar: true,
+      paintWhenInitiallyHidden: true,
       backgroundColor: '#ededed',
       title: 'mako evidence',
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
@@ -65,6 +76,7 @@ function loadRenderer() {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: false,
       },
     });
 
@@ -85,6 +97,15 @@ function loadRenderer() {
 }
 
 function registerIpc(session) {
+  const sessionView = () => ({
+    id: 'evidence',
+    name: 'Evidence',
+    createdAt: null,
+    approvalMode: 'on-request',
+    active: true,
+    ...session.snapshot(),
+  });
+
   ipcMain.on('mako:window-theme', (_event, theme) => {
     if (!evidenceWindow || evidenceWindow.isDestroyed()) {
       return;
@@ -132,7 +153,26 @@ function registerIpc(session) {
     }
   });
 
-  ipcMain.handle('mako:state', () => session.snapshot());
+  ipcMain.handle('mako:state', () => ({
+    ...session.snapshot(),
+    runtimeState: 'ready',
+    runtimeStale: false,
+    startupIssue: null,
+  }));
+  ipcMain.handle('mako:capabilities-get', () => ({
+    imageSupport: false,
+    mcpServers: [],
+    skill: null,
+  }));
+  ipcMain.handle('mako:capabilities-set', () => ({
+    ok: false,
+    message: 'evidence: read-only',
+  }));
+  ipcMain.handle('mako:sessions-list', () => ({
+    activeId: 'evidence',
+    sessions: [sessionView()],
+    pendingReconfigure: false,
+  }));
 }
 
 function delay(ms) {
@@ -333,6 +373,7 @@ async function runClosedLoop() {
 
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
+  app.dock?.hide();
   try {
     await runClosedLoop();
     record('CLOSED LOOP OK');
