@@ -58,14 +58,23 @@ export default function App({ initialTheme }) {
     phase !== 'needs-resume';
   const running = phase === 'running';
   const canType = canSubmit || running;
-  const actionMode = busy ? 'stop' : phase === 'needs-resume' ? 'resume' : 'send';
+  const actionMode =
+    phase === 'running'
+      ? 'stop'
+      : phase === 'cancelling'
+        ? 'stopping'
+        : phase === 'recovering'
+          ? 'recovering'
+          : phase === 'needs-resume'
+            ? 'resume'
+            : 'send';
   const actionDisabled =
     actionPending ||
     (actionMode === 'send'
       ? phase !== 'idle' || !draft.trim()
       : actionMode === 'stop'
         ? phase !== 'running'
-        : false);
+        : actionMode === 'stopping' || actionMode === 'recovering');
 
   useEffect(() => {
     function handleMessage(message) {
@@ -74,6 +83,8 @@ export default function App({ initialTheme }) {
       }
       if (message.type === 'event') {
         dispatch({ type: 'event', envelope: message.envelope });
+      } else if (message.type === 'host-tool-state') {
+        dispatch({ type: 'host-tool-state', state: message });
       } else if (message.type === 'state') {
         dispatch({ type: 'state', state: message });
       } else if (message.type === 'notice' && message.message) {
@@ -127,7 +138,6 @@ export default function App({ initialTheme }) {
   const queue = useQueue({ onNotice: (message) => noticeRef.current(message) });
   const diagnostics = useDiagnostics();
   const capabilities = useCapabilities({ onNotice: (message) => noticeRef.current(message) });
-  const workerMissing = diagnostics.some((item) => item.code === 'worker-missing');
 
   // 运行中输入的两种去向：steer 插入当前回合（结果由 main 推送 steer 消息显示），或排队。
   async function steer() {
@@ -336,7 +346,7 @@ export default function App({ initialTheme }) {
               pending={sessions.pendingReconfigure}
               onChange={(id, mode) => sessions.setApprovalMode(id, mode)}
             />
-            <CapabilitiesPanel view={capabilities.view} onToggle={capabilities.setEnabled} />
+            <CapabilitiesPanel view={capabilities.view} />
           </>
         }
         sessionsSlot={
@@ -367,8 +377,7 @@ export default function App({ initialTheme }) {
             emptyStateDismissed={emptyStateDismissed || Boolean(startupIssue)}
             canConfirm={phase === 'running'}
             onDecide={decide}
-            approvalModeLabel={approvalModeLabels[sessions.active?.approvalMode] || ''}
-            workerMissing={workerMissing}
+            approvalModeLabel={approvalModeLabels[sessions.active?.effectiveApprovalMode] || ''}
             conversationRef={conversationRef}
             onConfigure={() => setModelPanelOpen(true)}
             onRetry={retryModel}

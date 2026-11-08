@@ -238,6 +238,18 @@ test('K5 error fields enter reducer state untouched', () => {
   assert.equal(errors.hasStructuredError(item), true);
 });
 
+test('a structured error preserves an explicit null HTTP status', () => {
+  const state = reduce([event('error', {
+    message: 'endpoint unavailable',
+    reason: 'endpoint_unreachable',
+    retryable: true,
+    http_status: null,
+  })]);
+  const item = state.items.at(-1);
+  assert.equal(item.httpStatus, null);
+  assert.equal(errors.hasStructuredError(item), true);
+});
+
 test('an old core error has no fabricated reason or HTTP status', () => {
   const state = reduce([
     { type: 'state', state: { phase: 'running' } },
@@ -389,4 +401,46 @@ test('a tool result carries the tool name of its call and the recorded decision'
   const result = state.items.find((item) => item.kind === 'result');
   assert.equal(result.tool, 'write_file');
   assert.equal(result.isError, true);
+});
+
+test('host-tool lifecycle adds type, target, real execution state, and full result', () => {
+  let state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    event('action_request', {
+      call_id: 'host-1',
+      tool: 'mako__process__exec',
+      args: { program: 'git', args: ['status'], cwd: '.', timeout_ms: 30000 },
+    }),
+    {
+      type: 'host-tool-state',
+      state: {
+        call_id: 'host-1',
+        request_id: 'request-1',
+        tool: 'mako__process__exec',
+        arguments: { program: 'git', args: ['status'], cwd: '.', timeout_ms: 30000 },
+        state: 'running',
+      },
+    },
+    {
+      type: 'host-tool-state',
+      state: {
+        call_id: 'host-1',
+        request_id: 'request-1',
+        tool: 'mako__process__exec',
+        arguments: { program: 'git', args: ['status'], cwd: '.', timeout_ms: 30000 },
+        state: 'completed',
+        result: { ok: true, content: { stdout: 'clean' }, summary: 'done', metadata: {} },
+      },
+    },
+    event('action_result', { call_id: 'host-1', is_error: false, summary: 'done' }),
+  ]);
+  const action = state.items.find((item) => item.kind === 'action');
+  const result = state.items.find((item) => item.kind === 'result');
+  assert.equal(action.toolType, 'exec');
+  assert.equal(action.toolTypeLabel, '执行');
+  assert.equal(action.target, 'git status');
+  assert.equal(action.hostState, 'completed');
+  assert.equal(result.toolType, 'exec');
+  assert.equal(result.target, 'git status');
+  assert.equal(result.fullResult.content.stdout, 'clean');
 });

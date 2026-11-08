@@ -86,8 +86,6 @@ class RuntimeController {
     SessionManager,
     SessionRegistry,
     resolveCoreLibrary,
-    resolveWorker,
-    workerDiagnostic,
     emit = () => {},
     runtimeSearch = () => ({ resourcesPath: null }),
   }) {
@@ -102,8 +100,6 @@ class RuntimeController {
       SessionManager,
       SessionRegistry,
       resolveCoreLibrary,
-      resolveWorker,
-      workerDiagnostic,
     })) {
       if (!value) {
         throw new Error(`RuntimeController requires ${name}`);
@@ -118,8 +114,6 @@ class RuntimeController {
     this.SessionManager = SessionManager;
     this.SessionRegistry = SessionRegistry;
     this.resolveCoreLibrary = resolveCoreLibrary;
-    this.resolveWorker = resolveWorker;
-    this.workerDiagnostic = workerDiagnostic;
     this.emit = emit;
     this.runtimeSearch = runtimeSearch;
 
@@ -130,7 +124,6 @@ class RuntimeController {
     this.configError = '';
     this.manager = null;
     this.binding = null;
-    this.workerPath = null;
     this.recentGoals = new Map();
     this.diagnostics = [];
     this.pendingAccept = null;
@@ -191,10 +184,7 @@ class RuntimeController {
     if (!library.path) {
       throw new Error(`找不到 libmako_core；已尝试：${library.tried.join('、')}`);
     }
-    const worker = this.resolveWorker(this.runtimeSearch());
-    const diagnostic = this.workerDiagnostic(worker);
-    this.diagnostics = diagnostic ? [diagnostic] : [];
-    this.workerPath = worker.path;
+    this.diagnostics = [];
     this.binding = this.createBinding({ libraryPath: library.path });
 
     const registry = new this.SessionRegistry({
@@ -205,7 +195,6 @@ class RuntimeController {
       binding: this.binding,
       loaded: this.loadedConfig,
       registry,
-      workerPath: worker.path,
       post: (message) => this.publish(message),
       engineCreate: (configJson) => this.engineCreate(configJson),
       onRunAccepted: (info) => this.acceptRun(info),

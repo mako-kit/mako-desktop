@@ -3,21 +3,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { createBinding, CODES } = require('../src/binding');
+const { toCoreConfig } = require('../src/config');
 const { Session } = require('../src/session');
+const { DesktopHostTools, TOOL_NAMES } = require('../src/host-tools');
 const { startFakeModel, textReply, toolReply, waitFor } = require('./fake-model-server');
 
 process.env.MAKO_API_KEY = 'integration-test-key';
-
-// v4 安全围栏要求工具在沙箱 worker 子进程里执行；core 需要知道 mako-worker 在哪。
-// 测试里显式指向已构建的 worker，与真实壳的 resolveWorkerPath 同源。
-const WORKER_PATH = path.resolve(
-  __dirname,
-  '../../mako-core/target/release',
-  process.platform === 'win32' ? 'mako-worker.exe' : 'mako-worker',
-);
 
 function makeWorkspace(prefix) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -27,16 +22,18 @@ function makeWorkspace(prefix) {
 }
 
 function makeSession({ server, taskdir, workspace, onEvent = () => {} }) {
+  const hostTools = new DesktopHostTools({ workspaceRoot: workspace });
   const session = new Session({
     binding: createBinding(),
+    hostTools,
     config: {
       taskdir,
-      workspace_root: workspace,
       base_url: server.baseUrl,
       model: 'fake',
       model_timeout_ms: 5000,
       decision_timeout_ms: 5000,
-      worker_path: WORKER_PATH,
+      builtin_tools: false,
+      allowed_tools: hostTools.toolNames,
     },
     pollIntervalMs: 5,
     onEvent,
@@ -76,9 +73,10 @@ test('two turns continue through core with the prior assistant text in context',
 async function runConfirmCase(decision) {
   const server = await startFakeModel(({ index }) => {
     if (index === 0) {
-      return toolReply('call-write', 'write_file', {
+      return toolReply('call-write', TOOL_NAMES.WRITE, {
         path: 'confirmed.txt',
         content: 'written',
+        expected_sha256: null,
       });
     }
     return textReply('finished');
@@ -184,12 +182,17 @@ test('a successful turn exports a TaskMemo that loads into an empty taskdir and 
     const loadedTaskdir = path.join(paths.root, 'loaded-task');
     const loadedConfig = JSON.stringify({
       taskdir: loadedTaskdir,
-      workspace_root: paths.workspace,
       base_url: server.baseUrl,
       model: 'fake',
       model_timeout_ms: 5000,
+      builtin_tools: false,
+      allowed_tools: source.hostTools.toolNames,
     });
-    loaded = binding.load(loadedConfig, envelope);
+    loaded = binding.loadRegistered(
+      loadedConfig,
+      envelope,
+      JSON.stringify(source.hostTools.manifest),
+    );
     // load 不重放事件：只能靠 task_status 判断状态（design §8.1 / dogfood #9）。
     assert.equal(binding.taskStatus(loaded), CODES.STATUS_DONE);
 
@@ -247,7 +250,6 @@ function makeManager({ server, root, mutateConfig = (config) => config, posts = 
     binding: createBinding(),
     loaded,
     registry,
-    workerPath: WORKER_PATH,
     post: (message) => posts.push(message),
     pollIntervalMs: 5,
   });
@@ -332,7 +334,7 @@ test('V1: steer during a run is injected into the next model request', async () 
   const server = await startFakeModel(async ({ index }) => {
     if (index === 0) {
       await hold.promise;
-      return toolReply('call-read', 'read_file', { path: 'note.txt' });
+      return toolReply('call-read', TOOL_NAMES.READ, { path: 'note.txt' });
     }
     return textReply('ok, focusing on tests');
   });
@@ -409,10 +411,9 @@ test('V1: steer that loses the terminal race is downgraded to a queue item id', 
   const engine = binding.engineCreate(
     JSON.stringify({
       taskdir: paths.taskdir,
-      workspace_root: paths.workspace,
       base_url: server.baseUrl,
       model: 'fake',
-      worker_path: WORKER_PATH,
+      builtin_tools: false,
     }),
   );
   let run = binding.submit(engine, 'first');
@@ -444,7 +445,11 @@ test('V1: steer that loses the terminal race is downgraded to a queue item id', 
 async function runWriteTurn(approvalMode) {
   const server = await startFakeModel(({ index }) =>
     index === 0
-      ? toolReply('call-mode', 'write_file', { path: 'mode.txt', content: approvalMode })
+      ? toolReply('call-mode', TOOL_NAMES.WRITE, {
+          path: 'mode.txt',
+          content: approvalMode,
+          expected_sha256: null,
+        })
       : textReply('written'),
   );
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `mako-v1-mode-${approvalMode}-`));
@@ -469,7 +474,7 @@ async function runWriteTurn(approvalMode) {
   }
 }
 
-test('V1: full-access runs write_file without asking; on-request asks first', async () => {
+test('V1: full-access runs host write without asking; on-request asks first', async () => {
   const full = await runWriteTurn('full-access');
   assert.equal(full.types.includes('need_confirm'), false);
   assert.equal(full.written, true);
@@ -479,47 +484,95 @@ test('V1: full-access runs write_file without asking; on-request asks first', as
   assert.equal(onRequest.written, true);
 });
 
-test('V1: without a reachable worker the tool fails as an error result, matching the startup diagnostic', async () => {
-  const { resolveWorker, workerDiagnostic } = require('../src/runtime-paths');
-  const worker = resolveWorker({ env: { MAKO_WORKER_PATH: '/nonexistent/mako-worker' }, devRoots: [], exists: fs.existsSync });
-  assert.equal(workerDiagnostic(worker).code, 'worker-missing');
-
-  const server = await startFakeModel(({ index }) =>
-    index === 0 ? toolReply('call-w', 'write_file', { path: 'y.txt', content: 'y' }) : textReply('done'),
-  );
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-v1-noworker-'));
-  const posts = [];
-  const workspace = path.join(root, 'workspace');
-  fs.mkdirSync(workspace, { recursive: true });
-  fs.writeFileSync(path.join(workspace, 'x.txt'), 'x');
-  const session = new Session({
+test('host-tools file, local test fetch, and no-shell exec complete through the real C ABI', async () => {
+  const contentServer = http.createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end('{"source":"local"}');
+  });
+  await new Promise((resolve, reject) => {
+    contentServer.once('error', reject);
+    contentServer.listen(0, '127.0.0.1', resolve);
+  });
+  const origin = `http://127.0.0.1:${contentServer.address().port}`;
+  const program = path.basename(process.execPath);
+  const server = await startFakeModel(({ index }) => {
+    if (index === 0) {
+      return toolReply('call-write', TOOL_NAMES.WRITE, {
+        path: 'host.txt', content: 'host', expected_sha256: null,
+      });
+    }
+    if (index === 1) {
+      return toolReply('call-fetch', TOOL_NAMES.FETCH, { url: `${origin}/data` });
+    }
+    if (index === 2) {
+      return toolReply('call-exec', TOOL_NAMES.EXEC, {
+        program,
+        args: ['-e', 'process.stdout.write("exec-ok")'],
+        cwd: '.',
+        timeout_ms: 5000,
+      });
+    }
+    return textReply('all host tools completed');
+  });
+  const paths = makeWorkspace('mako-host-integration-');
+  const hostTools = new DesktopHostTools({
+    workspaceRoot: paths.workspace,
+    allowedOrigins: [origin],
+    execAllowlist: [program],
+    networkOptions: { allowHttpForTests: true, allowPrivateForTests: true },
+    processOptions: { env: { PATH: path.dirname(process.execPath) } },
+  });
+  const events = [];
+  const hostStates = [];
+  let session;
+  session = new Session({
     binding: createBinding(),
+    hostTools,
     config: {
-      taskdir: path.join(root, 'task'),
-      workspace_root: workspace,
-      base_url: server.baseUrl,
-      model: 'fake',
-      approval_mode: 'full-access',
-      worker_path: worker.tried[0],
+      ...toCoreConfig({
+        taskdir: paths.taskdir,
+        workspace: paths.workspace,
+        base_url: server.baseUrl,
+        model: 'fake',
+        approval_mode: 'full-access',
+      }, { hostToolNames: hostTools.toolNames }),
+      model_timeout_ms: 5000,
+      decision_timeout_ms: 5000,
     },
     pollIntervalMs: 5,
-    onEvent: (envelope) => posts.push(envelope.event),
+    onEvent: (envelope) => {
+      events.push(envelope.event);
+      if (envelope.event.type === 'need_confirm') {
+        setTimeout(() => session.decide(envelope.event.call_id, 'approve'), 0);
+      }
+    },
+    onHostToolState: (state) => hostStates.push(state),
   });
   session.open();
   try {
-    await session.startTurn('write y');
-    const result = posts.find((event) => event.type === 'action_result');
-    assert.ok(result, 'an action_result was emitted');
-    assert.equal(result.is_error, true);
+    await session.startTurn('exercise host tools');
+    assert.equal(fs.readFileSync(path.join(paths.workspace, 'host.txt'), 'utf8'), 'host');
+    assert.equal(events.filter((event) => event.type === 'action_result').length, 3);
+    assert.ok(events.some(
+      (event) => event.type === 'need_confirm' && event.tool === TOOL_NAMES.EXEC,
+    ));
+    assert.equal(events.at(-1).type, 'done');
+    assert.equal(events.at(-1).answer, 'all host tools completed');
+    assert.equal(hostStates.filter((state) => state.state === 'running').length, 3);
+    assert.equal(hostStates.filter((state) => state.state === 'completed').length, 3);
+    const context = JSON.stringify(server.requests.at(-1).body.messages);
+    assert.match(context, /local/);
+    assert.match(context, /exec-ok/);
   } finally {
     session.dispose();
+    contentServer.closeAllConnections?.();
+    await new Promise((resolve) => contentServer.close(resolve));
     await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(paths.root, { recursive: true, force: true });
   }
 });
 
-test('V1: a disabled MCP server is filtered out and the enabled flag never reaches core', () => {
-  const { toCoreConfig } = require('../src/config');
+test('V1: legacy MCP and skill settings never enter the pure core config', () => {
   const paths = makeWorkspace('mako-v1-mcp-');
   const binding = createBinding();
   const shellConfig = {
@@ -532,15 +585,11 @@ test('V1: a disabled MCP server is filtered out and the enabled flag never reach
     skill_enabled: false,
   };
   try {
-    // 原样（未剥除 enabled）交给 core 会被 deny_unknown_fields 拒绝——证明过滤是必要的。
-    assert.throws(
-      () =>
-        binding.engineCreate(
-          JSON.stringify({ taskdir: paths.taskdir, workspace_root: paths.workspace, mcp_servers: shellConfig.mcp_servers }),
-        ),
-      /enabled|unknown field/,
-    );
-    const engine = binding.engineCreate(JSON.stringify(toCoreConfig(shellConfig)));
+    const coreConfig = toCoreConfig(shellConfig);
+    assert.equal(Object.hasOwn(coreConfig, 'workspace_root'), false);
+    assert.equal(Object.hasOwn(coreConfig, 'mcp_servers'), false);
+    assert.equal(Object.hasOwn(coreConfig, 'skill_dir'), false);
+    const engine = binding.engineCreate(JSON.stringify(coreConfig));
     binding.engineDestroy(engine);
   } finally {
     fs.rmSync(paths.root, { recursive: true, force: true });

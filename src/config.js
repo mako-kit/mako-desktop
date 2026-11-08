@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { writeJsonAtomic } = require('./json-file');
@@ -173,6 +174,7 @@ function loadConfig({
     mcp_servers: mcpServersField(fileConfig),
     skill_dir: skillDirField(fileConfig, env, homeDir),
     skill_enabled: booleanField(fileConfig, 'skill_enabled', true),
+    host_tools: hostToolsField(fileConfig),
   };
 
   return { config, configPath };
@@ -224,33 +226,79 @@ function skillDirField(config, env, homeDir) {
   return value.trim() ? resolvePath(value, homeDir) : '';
 }
 
-// 唯一的 engine config 组装函数：main、manager、测试共用。
-// enabled / skill_enabled 是壳侧开关，传给 core 前剥除（core 的 mcp server 条目 deny_unknown_fields）。
-function toCoreConfig(config, { taskdir, approvalMode, workerPath } = {}) {
+function hostToolsField(config) {
+  const value = config.host_tools;
+  if (value === undefined || value === null) {
+    return { allowed_origins: [], exec_allowlist: [] };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('config field host_tools must be an object');
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== 'allowed_origins' && key !== 'exec_allowlist') {
+      throw new Error(`unknown host_tools field ${key}`);
+    }
+  }
+  const origins = value.allowed_origins ?? [];
+  if (!Array.isArray(origins)) {
+    throw new Error('config field host_tools.allowed_origins must be an array');
+  }
+  const allowedOrigins = origins.map((origin, index) => {
+    if (typeof origin !== 'string') {
+      throw new Error(`host_tools.allowed_origins[${index}] must be a string`);
+    }
+    let parsed;
+    try {
+      parsed = new URL(origin);
+    } catch (_error) {
+      throw new Error(`host_tools.allowed_origins[${index}] must be a valid HTTPS origin`);
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash ||
+        parsed.search || parsed.pathname !== '/' || parsed.port || net.isIP(parsed.hostname)) {
+      throw new Error(`host_tools.allowed_origins[${index}] must be an exact public HTTPS origin`);
+    }
+    return parsed.origin;
+  });
+  const programs = value.exec_allowlist ?? [];
+  if (!Array.isArray(programs)) {
+    throw new Error('config field host_tools.exec_allowlist must be an array');
+  }
+  const execAllowlist = programs.map((program, index) => {
+    if (typeof program !== 'string' || !/^[A-Za-z0-9._+-]{1,64}$/.test(program)) {
+      throw new Error(`host_tools.exec_allowlist[${index}] must be a program basename`);
+    }
+    return program;
+  });
+  return {
+    allowed_origins: [...new Set(allowedOrigins)],
+    exec_allowlist: [...new Set(execAllowlist)],
+  };
+}
+
+function approvalModeForHostTools(mode, hostToolNames = []) {
+  return mode === 'full-access' && hostToolNames.includes('mako__process__exec')
+    ? 'on-request'
+    : mode;
+}
+
+// 唯一的 engine config 组装函数：纯 core 只接收通用字段，系统边界留在 desktop。
+function toCoreConfig(config, { taskdir, approvalMode, hostToolNames = [] } = {}) {
   const core = {
     taskdir: taskdir || config.taskdir,
-    workspace_root: config.workspace,
     base_url: config.base_url,
     model: config.model,
+    builtin_tools: false,
+    allowed_tools: [...hostToolNames],
   };
-  const mode = approvalMode || config.approval_mode;
+  const mode = approvalModeForHostTools(
+    approvalMode || config.approval_mode,
+    hostToolNames,
+  );
   if (mode) {
     core.approval_mode = mode;
   }
   if (config.image_support) {
     core.image_support = true;
-  }
-  if (workerPath) {
-    core.worker_path = workerPath;
-  }
-  const servers = (config.mcp_servers || [])
-    .filter((server) => server.enabled !== false)
-    .map(({ enabled: _enabled, ...server }) => server);
-  if (servers.length > 0) {
-    core.mcp_servers = servers;
-  }
-  if (config.skill_dir && config.skill_enabled !== false) {
-    core.skill_dir = config.skill_dir;
   }
   return core;
 }
@@ -265,6 +313,8 @@ module.exports = {
   loadConfig,
   normalizeBaseUrl,
   normalizeModel,
+  hostToolsField,
+  approvalModeForHostTools,
   updateModelConfig,
   toCoreConfig,
 };

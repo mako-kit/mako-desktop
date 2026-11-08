@@ -1,6 +1,7 @@
 'use strict';
 
 const { CODES, STEER_INJECTED } = require('./binding');
+const { HostToolScheduler } = require('./host-tools/scheduler');
 
 const TERMINAL_STATUSES = new Set([
   CODES.STATUS_DONE,
@@ -18,6 +19,7 @@ class Session {
   constructor({
     binding,
     engineCreate = null,
+    hostTools = null,
     config,
     configJson,
     onEvent = () => {},
@@ -26,6 +28,7 @@ class Session {
     onQueue = () => {},
     onRunStarted = () => {},
     onRunAccepted = () => {},
+    onHostToolState = () => {},
     pollIntervalMs = 25,
     sleep = defaultSleep,
   }) {
@@ -38,6 +41,7 @@ class Session {
 
     this.binding = binding;
     this.engineCreate = engineCreate || binding.engineCreate.bind(binding);
+    this.hostTools = hostTools;
     this.configJson = configJson || JSON.stringify(config);
     this.onEvent = onEvent;
     this.onState = onState;
@@ -45,10 +49,12 @@ class Session {
     this.onQueue = onQueue;
     this.onRunStarted = onRunStarted;
     this.onRunAccepted = onRunAccepted;
+    this.onHostToolState = onHostToolState;
     this.pollIntervalMs = pollIntervalMs;
     this.sleep = sleep;
 
     this.engine = null;
+    this.hostScheduler = null;
     this.activeRun = null;
     this.turnPromise = null;
     this.phase = 'starting';
@@ -62,10 +68,12 @@ class Session {
     if (this.engine) {
       return this.snapshot();
     }
-    const engine = this.engineCreate(this.configJson);
+    const engine = this.createRegisteredEngine();
     try {
       this.status = this.binding.taskStatus(engine);
     } catch (err) {
+      this.hostScheduler?.close('engine_create_failed');
+      this.hostScheduler = null;
       this.binding.engineDestroy(engine);
       throw err;
     }
@@ -73,6 +81,36 @@ class Session {
     this.phase = this.status === CODES.STATUS_RUNNING ? 'needs-resume' : 'idle';
     this.publishState();
     return this.snapshot();
+  }
+
+  createRegisteredEngine() {
+    const engine = this.engineCreate(this.configJson);
+    try {
+      if (this.hostTools) {
+        this.binding.registerHostTools(engine, JSON.stringify(this.hostTools.manifest));
+        this.hostScheduler = new HostToolScheduler({
+          binding: this.binding,
+          engine,
+          hostTools: this.hostTools,
+          onState: this.onHostToolState,
+        });
+      }
+      return engine;
+    } catch (error) {
+      this.hostScheduler?.close('registration_failed');
+      this.hostScheduler = null;
+      this.binding.engineDestroy(engine);
+      throw error;
+    }
+  }
+
+  destroyEngine(reason = 'engine_closed') {
+    this.hostScheduler?.close(reason);
+    this.hostScheduler = null;
+    if (this.engine) {
+      this.binding.engineDestroy(this.engine);
+      this.engine = null;
+    }
   }
 
   snapshot() {
@@ -252,8 +290,7 @@ class Session {
       return false;
     }
     if (this.engine) {
-      this.binding.engineDestroy(this.engine);
-      this.engine = null;
+      this.destroyEngine();
     }
     return true;
   }
@@ -439,34 +476,46 @@ class Session {
     let sawTerminal = false;
     let failure = null;
 
+    let closed = false;
     for (;;) {
-      let result;
+      let eventActivity = false;
+      let hostActivity = false;
       try {
-        result = this.binding.pollEvent(run);
+        for (let index = 0; index < 32; index += 1) {
+          const result = this.binding.pollEvent(run);
+          if (result.code === CODES.POLL_EMPTY) break;
+          if (result.code === CODES.POLL_CLOSED) {
+            closed = true;
+            break;
+          }
+          if (result.code !== CODES.POLL_OK) {
+            throw new Error(`unexpected poll code: ${result.code}`);
+          }
+          eventActivity = true;
+          let envelope;
+          try {
+            envelope = JSON.parse(result.bytes.toString('utf8'));
+          } catch (err) {
+            this.notice(`丢弃无法解析的事件: ${err.message}`);
+            continue;
+          }
+          if (terminalEventTypes.has(envelope.event?.type)) {
+            sawTerminal = true;
+          }
+          this.onEvent(envelope);
+        }
+        hostActivity = this.hostScheduler?.tick() || false;
       } catch (err) {
         failure = err;
         break;
       }
-
-      if (result.code === CODES.POLL_OK) {
-        let envelope;
-        try {
-          envelope = JSON.parse(result.bytes.toString('utf8'));
-        } catch (err) {
-          this.notice(`丢弃无法解析的事件: ${err.message}`);
-          continue;
-        }
-        if (terminalEventTypes.has(envelope.event?.type)) {
-          sawTerminal = true;
-        }
-        this.onEvent(envelope);
-      } else if (result.code === CODES.POLL_EMPTY) {
+      if (closed) break;
+      if (!eventActivity && !hostActivity) {
         await this.sleep(this.pollIntervalMs);
-      } else if (result.code === CODES.POLL_CLOSED) {
-        break;
+      } else if (this.hostScheduler?.pendingCount) {
+        await this.sleep(this.pollIntervalMs);
       } else {
-        failure = new Error(`unexpected poll code: ${result.code}`);
-        break;
+        await this.sleep(0);
       }
     }
 
@@ -506,11 +555,16 @@ class Session {
       } catch (_err) {
         return false;
       }
-      if (result.code === CODES.POLL_CLOSED) {
-        return true;
+      try {
+        this.hostScheduler?.tick();
+      } catch (_error) {
+        return false;
       }
+      if (result.code === CODES.POLL_CLOSED) return true;
       if (result.code === CODES.POLL_EMPTY) {
         await this.sleep(this.pollIntervalMs);
+      } else {
+        await this.sleep(0);
       }
     }
     return false;
@@ -523,8 +577,7 @@ class Session {
       this.onQueue([]);
       this.notice('排队内容已随引擎重建清空');
     }
-    this.binding.engineDestroy(this.engine);
-    this.engine = null;
+    this.destroyEngine('poisoned');
     this.activeRun = null;
     this.status = null;
     this.phase = 'recovering';
@@ -532,7 +585,7 @@ class Session {
     this.notice('检测到后台回合异常结束，正在恢复任务');
 
     try {
-      this.engine = this.engineCreate(this.configJson);
+      this.engine = this.createRegisteredEngine();
       this.status = this.binding.taskStatus(this.engine);
       if (this.status !== CODES.STATUS_RUNNING) {
         this.phase = 'idle';
@@ -557,8 +610,7 @@ class Session {
 
   failPoisonedEngine() {
     if (this.engine) {
-      this.binding.engineDestroy(this.engine);
-      this.engine = null;
+      this.destroyEngine('poisoned');
     }
     this.activeRun = null;
     this.status = null;

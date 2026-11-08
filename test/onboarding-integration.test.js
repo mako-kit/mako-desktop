@@ -12,16 +12,10 @@ const { createCredentials } = require('../src/credentials');
 const { loadConfig } = require('../src/config');
 const { testModelConnection } = require('../src/model-connection');
 const { RuntimeController, RUNTIME_STATES } = require('../src/runtime');
-const { resolveCoreLibrary, resolveWorker } = require('../src/runtime-paths');
+const { resolveCoreLibrary } = require('../src/runtime-paths');
 const { SessionManager } = require('../src/session-manager');
 const { SessionRegistry } = require('../src/session-registry');
 const { startFakeModel, textReply, waitFor } = require('./fake-model-server');
-
-const WORKER_PATH = path.resolve(
-  __dirname,
-  '../../mako-core/target/release',
-  process.platform === 'win32' ? 'mako-worker.exe' : 'mako-worker',
-);
 
 let ambientKey;
 let hadAmbientKey = false;
@@ -83,8 +77,6 @@ function makeHarness({ root, config = {} } = {}) {
     SessionManager,
     SessionRegistry,
     resolveCoreLibrary: () => ({ path: resolveCoreLibrary().path, tried: [] }),
-    resolveWorker: () => ({ path: WORKER_PATH, tried: [] }),
-    workerDiagnostic: () => null,
     emit: (message) => messages.push(message),
     runtimeSearch: () => ({ resourcesPath: null }),
   });

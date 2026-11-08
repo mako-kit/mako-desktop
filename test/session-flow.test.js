@@ -10,6 +10,120 @@ function envelope(type, body = {}) {
   return Buffer.from(JSON.stringify({ run_id: 'run', seq: 1, event: { type, ...body } }));
 }
 
+test('engine creation registers the complete host manifest before status and submit', async () => {
+  const order = [];
+  const engine = { id: 1, status: CODES.STATUS_IDLE };
+  const binding = {
+    engineCreate() {
+      order.push('create');
+      return engine;
+    },
+    registerHostTools(_engine, manifest) {
+      order.push('register');
+      assert.equal(JSON.parse(manifest).provider, 'mako-tools');
+    },
+    taskStatus() {
+      order.push('status');
+      return engine.status;
+    },
+    submit() {
+      order.push('submit');
+      engine.status = CODES.STATUS_DONE;
+      return { id: 1 };
+    },
+    pollEvent() {
+      if (!order.includes('done')) {
+        order.push('done');
+        return { code: CODES.POLL_OK, bytes: envelope('done', { answer: 'ok', turns: 1 }) };
+      }
+      return { code: CODES.POLL_CLOSED, bytes: Buffer.alloc(0) };
+    },
+    pollHostTool() {
+      return { code: CODES.POLL_EMPTY, bytes: Buffer.alloc(0) };
+    },
+    nextRun: () => null,
+    queueSnapshot: () => [],
+    runDestroy() {},
+    engineDestroy() {},
+  };
+  const session = new Session({
+    binding,
+    configJson: '{}',
+    hostTools: {
+      manifest: { schema_version: 1, provider: 'mako-tools', tools: [] },
+      execute: async () => ({ ok: true, content: {}, summary: 'ok', metadata: {} }),
+    },
+    pollIntervalMs: 1,
+  });
+  session.open();
+  await session.startTurn('hello');
+  assert.deepEqual(order.slice(0, 4), ['create', 'register', 'status', 'status']);
+  assert.ok(order.indexOf('register') < order.indexOf('submit'));
+});
+
+test('each drive tick yields to host polling after at most 32 events', async () => {
+  const engine = { status: CODES.STATUS_IDLE };
+  let eventPolls = 0;
+  let firstHostPollAt = null;
+  let hostMessageSent = false;
+  let completed = 0;
+  const binding = {
+    engineCreate: () => engine,
+    registerHostTools() {},
+    taskStatus: () => engine.status,
+    submit: () => {
+      engine.status = CODES.STATUS_RUNNING;
+      return {};
+    },
+    pollEvent() {
+      eventPolls += 1;
+      if (eventPolls <= 40) return { code: CODES.POLL_OK, bytes: envelope('text_delta', { text: '.' }) };
+      if (eventPolls === 41) {
+        engine.status = CODES.STATUS_DONE;
+        return { code: CODES.POLL_OK, bytes: envelope('done', { answer: 'ok', turns: 1 }) };
+      }
+      return { code: CODES.POLL_CLOSED, bytes: Buffer.alloc(0) };
+    },
+    pollHostTool() {
+      if (firstHostPollAt === null) firstHostPollAt = eventPolls;
+      if (!hostMessageSent) {
+        hostMessageSent = true;
+        return {
+          code: CODES.POLL_OK,
+          bytes: Buffer.from(JSON.stringify({
+            type: 'call',
+            request_id: 'request-1',
+            run_id: 'run-1',
+            call_id: 'call-1',
+            tool: 'mako__files__read_text',
+            arguments: { path: 'a.txt' },
+            deadline_ms: 1000,
+          })),
+        };
+      }
+      return { code: CODES.POLL_EMPTY, bytes: Buffer.alloc(0) };
+    },
+    completeHostTool() { completed += 1; },
+    nextRun: () => null,
+    queueSnapshot: () => [],
+    runDestroy() {},
+    engineDestroy() {},
+  };
+  const session = new Session({
+    binding,
+    configJson: '{}',
+    hostTools: {
+      manifest: { schema_version: 1, provider: 'mako-tools', tools: [] },
+      execute: async () => ({ ok: true, content: {}, summary: 'ok', metadata: {} }),
+    },
+    pollIntervalMs: 1,
+  });
+  session.open();
+  await session.startTurn('fairness');
+  assert.equal(firstHostPollAt, 32);
+  assert.equal(completed, 1);
+});
+
 test('handle_confirm is only displayed; the user decision is forwarded to core', async () => {
   const events = [];
   const decisions = [];

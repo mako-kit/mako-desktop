@@ -1,29 +1,38 @@
-function Toggle({ id, checked, onChange, label }) {
-  return (
-    <input
-      id={id}
-      className="capability-toggle"
-      type="checkbox"
-      role="switch"
-      aria-label={label}
-      checked={checked}
-      onChange={(event) => onChange(event.target.checked)}
-    />
-  );
-}
-
-export default function CapabilitiesPanel({ view, onToggle }) {
+export default function CapabilitiesPanel({ view }) {
   if (!view) {
     return null;
   }
   const servers = view.mcpServers || [];
+  const hostTools = view.hostTools || { files: true, allowedOrigins: [], execAllowlist: [] };
   return (
     <section className="capabilities" aria-label="能力">
       <div className="capabilities-title">能力</div>
-      <p className="capabilities-note">来自 ~/.mako/mako.config.json；显示的是配置，不是实际装配结果。</p>
+      <p className="capabilities-note">
+        当前版本只装配 desktop host-tools；旧 MCP 与 Skill 配置会保留，但不会提供给 core。
+      </p>
       <div className="capability-row">
         <span>图片输入</span>
         <span className="capability-meta">{view.imageSupport ? '已开启' : '未开启（image_support）'}</span>
+      </div>
+      <div className="capability-row">
+        <span>工作区文件</span>
+        <span className="capability-meta">读取 / 写入</span>
+      </div>
+      <div className="capability-row">
+        <span>网络</span>
+        <span className="capability-meta">
+          {hostTools.allowedOrigins.length > 0
+            ? `${hostTools.allowedOrigins.length} 个 HTTPS origin`
+            : '未注册'}
+        </span>
+      </div>
+      <div className="capability-row">
+        <span>命令执行</span>
+        <span className="capability-meta">
+          {hostTools.execAllowlist.length > 0
+            ? `${hostTools.execAllowlist.join('、')} · 始终逐次确认`
+            : '未注册'}
+        </span>
       </div>
       {servers.length === 0 && !view.skill ? <div className="capability-meta">未配置 MCP server 或 skill。</div> : null}
       {servers.map((server) => (
@@ -35,12 +44,7 @@ export default function CapabilitiesPanel({ view, onToggle }) {
               <div className="capability-meta">环境变量：{server.envNames.join('、')}</div>
             ) : null}
           </div>
-          <Toggle
-            id={`mcp-${server.name}`}
-            label={`启用 MCP ${server.name}`}
-            checked={server.enabled}
-            onChange={(enabled) => onToggle({ kind: 'mcp', name: server.name }, enabled)}
-          />
+          <span className="capability-meta">未装配</span>
         </div>
       ))}
       {view.skill ? (
@@ -50,12 +54,7 @@ export default function CapabilitiesPanel({ view, onToggle }) {
             <code className="capability-meta">{view.skill.dir}</code>
             {!view.skill.exists ? <div className="capability-meta capability-warn">目录不存在</div> : null}
           </div>
-          <Toggle
-            id="skill-toggle"
-            label="启用 skill"
-            checked={view.skill.enabled}
-            onChange={(enabled) => onToggle({ kind: 'skill' }, enabled)}
-          />
+          <span className="capability-meta">未装配</span>
         </div>
       ) : null}
     </section>

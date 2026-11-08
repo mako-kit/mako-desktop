@@ -9,7 +9,10 @@ export default function ApprovalModeSelect({ session, pending, onChange }) {
   }
   function change(event) {
     const mode = event.target.value;
-    if (mode === 'full-access' && !window.confirm('完全访问模式下，mako 执行工具不再询问你。确定切换？')) {
+    const warning = session.execEnabled
+      ? '命令执行已启用；为保证逐次确认，当前 engine 会整体按“按需确认”运行，文件写入和网络也会询问。仍保存“完全访问”选择吗？'
+      : '完全访问会自动放行文件写入和网络访问。确定切换？';
+    if (mode === 'full-access' && !window.confirm(warning)) {
       event.target.value = session.approvalMode;
       return;
     }
@@ -20,6 +23,9 @@ export default function ApprovalModeSelect({ session, pending, onChange }) {
       <span>
         审批
         {pending ? <span className="settings-hint">（本回合结束后生效）</span> : null}
+        {session.execRequiresConfirmation ? (
+          <span className="settings-hint">（命令执行始终逐次确认）</span>
+        ) : null}
       </span>
       <select id="approval-select" aria-label="审批模式" value={session.approvalMode} onChange={change}>
         {MODES.map((mode) => (

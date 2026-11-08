@@ -10,6 +10,11 @@ const { readConfigFile } = require('./config');
 function describeCapabilities(config, { exists = fs.existsSync } = {}) {
   return {
     imageSupport: Boolean(config.image_support),
+    hostTools: {
+      files: true,
+      allowedOrigins: [...(config.host_tools?.allowed_origins || [])],
+      execAllowlist: [...(config.host_tools?.exec_allowlist || [])],
+    },
     mcpServers: (config.mcp_servers || []).map((server) => ({
       name: server.name,
       command: typeof server.command === 'string' ? server.command : '',

@@ -1,6 +1,7 @@
 'use strict';
 
-const { toCoreConfig } = require('./config');
+const { approvalModeForHostTools, toCoreConfig } = require('./config');
+const { createDesktopHostTools } = require('./host-tools');
 const { Session } = require('./session');
 
 // 持有会话登记表与唯一活动 Session（单 engine / 单活动 run 纪律）。
@@ -10,9 +11,9 @@ class SessionManager {
     binding,
     loaded,
     registry,
-    workerPath = null,
     post = () => {},
     createSession = (options) => new Session(options),
+    createHostTools = createDesktopHostTools,
     engineCreate = null,
     onRunAccepted = () => {},
     pollIntervalMs,
@@ -23,9 +24,9 @@ class SessionManager {
     this.binding = binding;
     this.loaded = loaded;
     this.registry = registry;
-    this.workerPath = workerPath;
     this.post = post;
     this.createSession = createSession;
+    this.createHostTools = createHostTools;
     this.engineCreate = engineCreate;
     this.onRunAccepted = onRunAccepted;
     this.pollIntervalMs = pollIntervalMs;
@@ -52,17 +53,25 @@ class SessionManager {
 
   list() {
     const state = this.session ? this.session.snapshot() : { phase: 'fatal', status: null };
+    const hostToolNames = this.session?.hostTools?.toolNames || [];
     return {
       activeId: this.activeId,
       pendingReconfigure: this.pendingReconfigure,
-      sessions: this.registry.list().map((entry) => ({
-        id: entry.id,
-        name: entry.name,
-        createdAt: entry.createdAt,
-        approvalMode: entry.approvalMode || this.loaded.config.approval_mode || 'on-request',
-        active: entry.id === this.activeId,
-        ...(entry.id === this.activeId ? { phase: state.phase, status: state.status } : {}),
-      })),
+      sessions: this.registry.list().map((entry) => {
+        const approvalMode = entry.approvalMode || this.loaded.config.approval_mode || 'on-request';
+        const effectiveApprovalMode = approvalModeForHostTools(approvalMode, hostToolNames);
+        return {
+          id: entry.id,
+          name: entry.name,
+          createdAt: entry.createdAt,
+          approvalMode,
+          effectiveApprovalMode,
+          execEnabled: hostToolNames.includes('mako__process__exec'),
+          execRequiresConfirmation: approvalMode !== effectiveApprovalMode,
+          active: entry.id === this.activeId,
+          ...(entry.id === this.activeId ? { phase: state.phase, status: state.status } : {}),
+        };
+      }),
     };
   }
 
@@ -70,11 +79,11 @@ class SessionManager {
     this.post({ type: 'sessions', ...this.list() });
   }
 
-  configFor(entry) {
+  configFor(entry, hostToolNames) {
     return toCoreConfig(this.loaded.config, {
       taskdir: entry.taskdir,
       approvalMode: entry.approvalMode,
-      workerPath: this.workerPath,
+      hostToolNames,
     });
   }
 
@@ -83,33 +92,44 @@ class SessionManager {
     if (!entry) {
       throw new Error(`unknown session: ${id}`);
     }
-    const session = this.createSession({
-      binding: this.binding,
-      ...(this.engineCreate ? { engineCreate: this.engineCreate } : {}),
-      config: this.configFor(entry),
-      onEvent: (envelope) => this.post({ type: 'event', sessionId: entry.id, envelope }),
-      onState: (state) => {
-        this.post({ type: 'state', sessionId: entry.id, ...state });
-        this.publishSessions();
-      },
-      onNotice: (message) => this.post({ type: 'notice', message }),
-      onQueue: (items) => this.post({ type: 'queue', sessionId: entry.id, items }),
-      onRunStarted: (info) => this.post({ type: 'run-started', sessionId: entry.id, ...info }),
-      onRunAccepted: (info) =>
-        this.onRunAccepted({
-          sessionId: entry.id,
-          text: info?.text,
-          hadImages: Boolean(info?.hadImages),
-        }),
-      ...(this.pollIntervalMs ? { pollIntervalMs: this.pollIntervalMs } : {}),
-    });
-    this.session = session;
-    this.activeId = entry.id;
+    let session;
     try {
+      const hostConfig = this.loaded.config.host_tools || {};
+      const hostTools = this.createHostTools({
+        workspaceRoot: this.loaded.config.workspace,
+        deniedRoots: [entry.taskdir],
+        allowedOrigins: hostConfig.allowed_origins || [],
+        execAllowlist: hostConfig.exec_allowlist || [],
+      });
+      session = this.createSession({
+        binding: this.binding,
+        ...(this.engineCreate ? { engineCreate: this.engineCreate } : {}),
+        config: this.configFor(entry, hostTools.toolNames),
+        hostTools,
+        onEvent: (envelope) => this.post({ type: 'event', sessionId: entry.id, envelope }),
+        onHostToolState: (state) =>
+          this.post({ type: 'host-tool-state', sessionId: entry.id, ...state }),
+        onState: (state) => {
+          this.post({ type: 'state', sessionId: entry.id, ...state });
+          this.publishSessions();
+        },
+        onNotice: (message) => this.post({ type: 'notice', message }),
+        onQueue: (items) => this.post({ type: 'queue', sessionId: entry.id, items }),
+        onRunStarted: (info) => this.post({ type: 'run-started', sessionId: entry.id, ...info }),
+        onRunAccepted: (info) =>
+          this.onRunAccepted({
+            sessionId: entry.id,
+            text: info?.text,
+            hadImages: Boolean(info?.hadImages),
+          }),
+        ...(this.pollIntervalMs ? { pollIntervalMs: this.pollIntervalMs } : {}),
+      });
+      this.session = session;
+      this.activeId = entry.id;
       session.open();
     } catch (err) {
       try {
-        session.dispose();
+        session?.dispose();
       } catch (_cleanupError) {}
       this.session = null;
       this.post({ type: 'state', sessionId: entry.id, phase: 'fatal', status: null });

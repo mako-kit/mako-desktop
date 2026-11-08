@@ -1,6 +1,7 @@
 import MarkdownBody from './MarkdownBody.jsx';
 import ErrorActions from './ErrorActions.jsx';
 import { errorActionLayout, errorReasonLabel, hasStructuredError } from '../lib/errors.mjs';
+import { hostToolStateLabels } from '../lib/tool-presentation.mjs';
 
 function formatArgs(args) {
   try {
@@ -17,17 +18,49 @@ function EventLabel({ children }) {
 
 const decisionLabels = { approve: '已批准', reject: '已拒绝' };
 
-function ArgsBlock({ args }) {
+function ArgsBlock({ args, label = '参数' }) {
   const text = formatArgs(args);
-  if (text.split('\n').length <= 12) {
-    return <pre className="event-code">{text}</pre>;
-  }
   return (
     <details className="event-args">
-      <summary>参数（{text.split('\n').length} 行，点击展开）</summary>
+      <summary>{label}（{text.split('\n').length} 行）</summary>
       <pre className="event-code">{text}</pre>
     </details>
   );
+}
+
+function ToolMeta({ item }) {
+  return (
+    <div className="tool-meta">
+      <span className="tool-kind">{item.toolTypeLabel || '工具'}</span>
+      {item.target ? <code className="tool-target">{item.target}</code> : null}
+      {item.hostState ? (
+        <span className="tool-state" data-state={item.hostState}>
+          {hostToolStateLabels[item.hostState] || item.hostState}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ConfirmationFacts({ item }) {
+  const args = item.args || {};
+  if (item.toolType === 'exec') {
+    return (
+      <dl className="confirm-facts">
+        <div><dt>程序</dt><dd><code>{String(args.program || '')}</code></dd></div>
+        <div><dt>参数</dt><dd><code>{formatArgs(args.args || [])}</code></dd></div>
+        <div><dt>目录</dt><dd><code>{String(args.cwd || '')}</code></dd></div>
+        <div><dt>超时</dt><dd>{String(args.timeout_ms || '')} ms</dd></div>
+      </dl>
+    );
+  }
+  if (item.toolType === 'read' || item.toolType === 'write') {
+    return <div className="confirm-target">文件目标：<code>{String(args.path || '')}</code></div>;
+  }
+  if (item.toolType === 'network') {
+    return <div className="confirm-target">网络 origin：<code>{item.target}</code></div>;
+  }
+  return null;
 }
 
 export default function EventItem({
@@ -35,7 +68,6 @@ export default function EventItem({
   canConfirm,
   onDecide,
   approvalModeLabel = '',
-  workerMissing = false,
   onConfigure = () => {},
   onRetry = () => {},
   retryPending = false,
@@ -70,9 +102,10 @@ export default function EventItem({
 
   if (item.kind === 'action') {
     return (
-      <article className="event event-action" data-call-id={item.callId}>
-        <EventLabel>动作</EventLabel>
+      <article className="event event-action" data-call-id={item.callId} data-tool-type={item.toolType}>
+        <EventLabel>工具请求</EventLabel>
         <div className="event-title">{item.tool}</div>
+        <ToolMeta item={item} />
         <ArgsBlock args={item.args} />
       </article>
     );
@@ -81,12 +114,14 @@ export default function EventItem({
   if (item.kind === 'confirm') {
     const disabled = item.disabled === true || !canConfirm;
     return (
-      <article className="event event-confirm" data-call-id={item.callId}>
+      <article className="event event-confirm" data-call-id={item.callId} data-tool-type={item.toolType}>
         <EventLabel>
           需要确认{approvalModeLabel ? <span className="event-meta"> · 审批模式：{approvalModeLabel}</span> : null}
         </EventLabel>
         <div className="event-title">{item.tool}</div>
-        <ArgsBlock args={item.args} />
+        <ToolMeta item={item} />
+        <ConfirmationFacts item={item} />
+        <ArgsBlock args={item.args} label="完整参数" />
         <div className="event-meta">call_id：{item.callId}</div>
         {item.decision ? (
           <div className="confirm-decision" data-decision={item.decision}>
@@ -125,12 +160,19 @@ export default function EventItem({
       item.errorReason !== undefined &&
       item.errorReason !== null;
     return (
-      <article className={className} data-call-id={item.callId} data-result={item.isError ? 'error' : 'ok'}>
+      <article
+        className={className}
+        data-call-id={item.callId}
+        data-result={item.isError ? 'error' : 'ok'}
+        data-tool-type={item.toolType}
+      >
         <EventLabel>
           {item.isError ? '执行失败' : '执行成功'}
           {item.tool ? <span className="event-meta"> · {item.tool}</span> : null}
         </EventLabel>
+        <ToolMeta item={{ ...item, hostState: item.fullResult ? 'completed' : undefined }} />
         <div className="event-body">{item.summary}</div>
+        {item.fullResult ? <ArgsBlock args={item.fullResult} label="完整结果" /> : null}
         {item.isError && hasErrorReason ? (
           <div className="error-detail">
             <span>原因：{errorReasonLabel(item.errorReason) || '未知原因'}</span>
@@ -138,9 +180,6 @@ export default function EventItem({
         ) : null}
         {item.isError && !hasErrorReason ? (
           <div className="event-hint">core 版本过旧，缺少结构化错误原因</div>
-        ) : null}
-        {item.isError && workerMissing ? (
-          <div className="event-hint">可能原因：未找到 mako-worker（见顶部提示）</div>
         ) : null}
       </article>
     );

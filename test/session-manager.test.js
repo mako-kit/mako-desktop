@@ -24,6 +24,7 @@ function loadedConfig(root) {
       mcp_servers: [],
       skill_dir: '',
       skill_enabled: true,
+      host_tools: { allowed_origins: [], exec_allowlist: ['git'] },
     },
   };
 }
@@ -34,6 +35,7 @@ function fakeSessionFactory(opened) {
     const session = {
       options,
       config: options.config,
+      hostTools: options.hostTools,
       turnPromise: null,
       disposed: false,
       open() {
@@ -69,7 +71,6 @@ function makeManager(root) {
     binding: {},
     loaded: loadedConfig(root),
     registry,
-    workerPath: '/opt/mako/mako-worker',
     post: (message) => posts.push(message),
     createSession: fakeSessionFactory(opened),
   });
@@ -101,7 +102,16 @@ test('boot opens the active session with the assembled core config', () => {
   manager.boot();
   assert.equal(opened.length, 1);
   assert.equal(opened[0].config.taskdir, path.join(root, 'legacy-task'));
-  assert.equal(opened[0].config.worker_path, '/opt/mako/mako-worker');
+  assert.equal(opened[0].config.builtin_tools, false);
+  assert.deepEqual(opened[0].config.allowed_tools, [
+    'mako__files__list',
+    'mako__files__read_text',
+    'mako__files__write_text',
+    'mako__process__exec',
+  ]);
+  assert.equal('worker_path' in opened[0].config, false);
+  assert.equal('workspace_root' in opened[0].config, false);
+  assert.equal('host_sandbox' in opened[0].config, false);
   assert.equal('approval_mode' in opened[0].config, false);
   const list = manager.list();
   assert.equal(list.activeId, DEFAULT_SESSION_ID);
@@ -161,6 +171,11 @@ test('approval mode changes rebuild the engine when idle and wait while running'
   await turn;
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(opened.length, 3);
-  assert.equal(opened[2].config.approval_mode, 'full-access');
+  assert.equal(opened[2].config.approval_mode, 'on-request');
+  const active = manager.list().sessions.find((entry) => entry.active);
+  assert.equal(active.approvalMode, 'full-access');
+  assert.equal(active.effectiveApprovalMode, 'on-request');
+  assert.equal(active.execEnabled, true);
+  assert.equal(active.execRequiresConfirmation, true);
   assert.equal(manager.list().pendingReconfigure, false);
 });

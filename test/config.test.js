@@ -112,7 +112,7 @@ test('environment overrides defaults without reintroducing workspace_root or the
     assert.equal(loaded.config.workspace, path.resolve('/tmp/mako-workspace'));
     assert.equal(loaded.config.model, 'fake');
     assert.equal(loaded.config.base_url, 'http://127.0.0.1:1234/v1');
-    assert.equal(coreConfig.workspace_root, loaded.config.workspace);
+    assert.equal(Object.hasOwn(coreConfig, 'workspace_root'), false);
     assert.equal(JSON.stringify(coreConfig).includes('must-not-leak'), false);
     assert.equal(JSON.stringify(coreConfig).includes('must-not-be-used'), false);
   } finally {
@@ -194,6 +194,10 @@ test('loadConfig validates capability fields from the shared config', () => {
       approval_mode: 'read-only',
       mcp_servers: [{ name: 'git', command: 'npx', enabled: false }],
       skill_dir: '~/skills/demo',
+      host_tools: {
+        allowed_origins: ['https://example.com'],
+        exec_allowlist: ['git', 'rg'],
+      },
     });
     const loaded = loadConfig({
       userDataDir: path.join(fixture.root, 'ud'),
@@ -206,6 +210,10 @@ test('loadConfig validates capability fields from the shared config', () => {
     assert.equal(loaded.config.mcp_servers[0].enabled, false);
     assert.equal(loaded.config.skill_dir, path.join(fixture.home, 'skills', 'demo'));
     assert.equal(loaded.config.skill_enabled, true);
+    assert.deepEqual(loaded.config.host_tools, {
+      allowed_origins: ['https://example.com'],
+      exec_allowlist: ['git', 'rg'],
+    });
     assert.equal(loaded.configPath, fixture.configPath);
 
     fixture.write({ approval_mode: 'yolo' });
@@ -217,6 +225,16 @@ test('loadConfig validates capability fields from the shared config', () => {
     assert.throws(
       () => loadConfig({ userDataDir: path.join(fixture.root, 'ud'), env: {}, homeDir: fixture.home }),
       /enabled must be a boolean/,
+    );
+    fixture.write({ host_tools: { allowed_origins: ['http://example.com'] } });
+    assert.throws(
+      () => loadConfig({ userDataDir: path.join(fixture.root, 'ud'), env: {}, homeDir: fixture.home }),
+      /exact public HTTPS origin/,
+    );
+    fixture.write({ host_tools: { exec_allowlist: ['sh -c'] } });
+    assert.throws(
+      () => loadConfig({ userDataDir: path.join(fixture.root, 'ud'), env: {}, homeDir: fixture.home }),
+      /program basename/,
     );
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
@@ -275,7 +293,7 @@ test('updateModelConfig rejects invalid fields without touching the file', () =>
   }
 });
 
-test('toCoreConfig assembles session overrides and strips shell-only switches', () => {
+test('toCoreConfig exposes only the registered desktop host tools', () => {
   const core = toCoreConfig(
     {
       taskdir: '/legacy',
@@ -292,19 +310,32 @@ test('toCoreConfig assembles session overrides and strips shell-only switches', 
       skill_dir: '/skills/a',
       skill_enabled: false,
     },
-    { taskdir: '/sessions/s1/task', approvalMode: 'full-access', workerPath: '/w/mako-worker' },
+    {
+      taskdir: '/sessions/s1/task',
+      approvalMode: 'full-access',
+      hostToolNames: ['mako__files__read_text', 'mako__process__exec'],
+    },
   );
   assert.deepEqual(core, {
     taskdir: '/sessions/s1/task',
-    workspace_root: '/ws',
     base_url: 'http://x/v1',
     model: 'm',
-    approval_mode: 'full-access',
+    builtin_tools: false,
+    allowed_tools: ['mako__files__read_text', 'mako__process__exec'],
+    approval_mode: 'on-request',
     image_support: true,
-    worker_path: '/w/mako-worker',
-    mcp_servers: [
-      { name: 'git', command: 'npx', args: ['-y', 'git'], env: ['GITHUB_TOKEN'] },
-      { name: 'plain', command: 'node' },
-    ],
   });
+  for (const field of [
+    'workspace_root',
+    'read_paths',
+    'write_paths',
+    'cred_denylist',
+    'shell_allow_network',
+    'http_allow_ips',
+    'escape_hatch_tools',
+    'worker_path',
+    'host_sandbox',
+  ]) {
+    assert.equal(Object.hasOwn(core, field), false, field);
+  }
 });

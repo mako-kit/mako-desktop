@@ -4,7 +4,7 @@ const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// mako-core v8 C ABI 的错误码 / poll 码 / 状态 / 决策常量。
+// mako-core host-tools C ABI 的错误码 / poll 码 / 状态 / 决策常量。
 // 与 include/mako_core.h 一一对应；renderer/session 只认这些语义码，不认魔数。
 const CODES = Object.freeze({
   OK: 0,
@@ -136,7 +136,7 @@ function createBinding(options = {}) {
   const types = declareTypes(koffi);
   const fn = (name, result, args) => library.func(name, result, args);
 
-  // 全部 20 个 mako_* 函数声明（v3 的 13 个 + v6/v8 新增 7 个）。
+  // 全部 23 个 mako_* 函数声明（旧 20 个 + host-tools 追加 3 个）。
   const api = {
     engineCreate: fn('mako_engine_create', 'int32_t', ['const uint8_t *', 'size_t', types.engineOut]),
     load: fn('mako_load', 'int32_t', [
@@ -178,6 +178,24 @@ function createBinding(options = {}) {
     ]),
     resume: fn('mako_resume', 'int32_t', [types.enginePtr, types.runOut]),
     taskStatus: fn('mako_task_status', 'int32_t', [types.enginePtr]),
+    registerHostTools: fn('mako_register_host_tools', 'int32_t', [
+      types.enginePtr,
+      'const uint8_t *',
+      'size_t',
+    ]),
+    pollHostTool: fn('mako_poll_host_tool', 'int32_t', [
+      types.enginePtr,
+      'uint8_t *',
+      'size_t',
+      types.sizeOut,
+    ]),
+    completeHostTool: fn('mako_complete_host_tool', 'int32_t', [
+      types.enginePtr,
+      'const uint8_t *',
+      'size_t',
+      'const uint8_t *',
+      'size_t',
+    ]),
     pollEvent: fn('mako_poll_event', 'int32_t', [
       types.runPtr,
       'uint8_t *',
@@ -245,7 +263,10 @@ function createBinding(options = {}) {
 
   function throwCode(operation, code) {
     const detail = readLastError();
-    throw new Error(detail ? `${operation}: ${detail}` : `${operation} failed with code ${code}`);
+    const error = new Error(detail ? `${operation}: ${detail}` : `${operation} failed with code ${code}`);
+    error.code = code;
+    error.operation = operation;
+    throw error;
   }
 
   function expectOk(operation, code) {
@@ -315,6 +336,28 @@ function createBinding(options = {}) {
       );
     },
 
+    loadRegistered(configJson, envelopeJson, manifestJson) {
+      const config = utf8(configJson);
+      const envelope = utf8(envelopeJson);
+      const out = [null];
+      const engine = createdHandle(
+        'mako_load',
+        api.load(config, config.length, envelope, envelope.length, out),
+        out,
+      );
+      try {
+        const manifest = utf8(manifestJson);
+        expectOk(
+          'mako_register_host_tools',
+          api.registerHostTools(engine, manifest, manifest.length),
+        );
+        return engine;
+      } catch (error) {
+        api.engineDestroy(engine);
+        throw error;
+      }
+    },
+
     engineDestroy(engine) {
       api.engineDestroy(engine);
     },
@@ -364,6 +407,36 @@ function createBinding(options = {}) {
         throwCode('mako_task_status', code);
       }
       return code;
+    },
+
+    registerHostTools(engine, manifestJson) {
+      const bytes = utf8(manifestJson);
+      expectOk(
+        'mako_register_host_tools',
+        api.registerHostTools(engine, bytes, bytes.length),
+      );
+    },
+
+    pollHostTool(engine) {
+      const result = callWithOutBuffer(
+        api.pollHostTool,
+        [engine],
+        CODES.POLL_BUFFER_TOO_SMALL,
+        CODES.POLL_OK,
+      );
+      if (result.code < 0) {
+        throwCode('mako_poll_host_tool', result.code);
+      }
+      return result;
+    },
+
+    completeHostTool(engine, requestId, resultJson) {
+      const request = utf8(requestId);
+      const result = utf8(resultJson);
+      expectOk(
+        'mako_complete_host_tool',
+        api.completeHostTool(engine, request, request.length, result, result.length),
+      );
     },
 
     pollEvent(run) {

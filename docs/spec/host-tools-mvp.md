@@ -1,6 +1,6 @@
 # mako-desktop 宿主工具 MVP
 
-> 状态：待放行。本文是首版主流程的单文件规格；实现时以 `mako-core/include/mako_core.h` 与 `mako-core/docs/spec/host-tools/README.md` 的已落地 ABI 为准，不修改 `mako-core`。
+> 状态：已审核放行，实施中。Review 结论：按 pure-core 边界消费当前 23-symbol `register/poll/complete` ABI，系统约束全部由 desktop host-tools 执行；正式 25-symbol 显式凭证头文件落地前不预声明新 ABI。本文是首版主流程的单文件规格；实现时以 `mako-core/include/mako_core.h` 与 `mako-core/docs/spec/host-tools/README.md` 的已落地 ABI 为准，不修改 `mako-core`。
 
 ## 1. 核心与边界
 
@@ -48,13 +48,11 @@ engine_create
     "mako__files__write_text",
     "mako__network__fetch",
     "mako__process__exec"
-  ],
-  "escape_hatch_tools": ["mako__process__exec"],
-  "host_sandbox": "delegated"
+  ]
 }
 ```
 
-`approval_mode` 继续取现有会话设置。`mcp_servers`、`skill_dir` 和 worker 不参与本主线；core 内置 read/write/http/shell 因 `builtin_tools=false` 不可见。
+`approval_mode` 继续取现有会话设置，但注册 exec 时会按第 3 节收紧。`workspace_root`、路径/网络/进程策略、`host_sandbox`、`escape_hatch_tools`、`mcp_servers`、`skill_dir` 和 worker 都不进入纯 core 配置；core 内置 read/write/http/shell 因 `builtin_tools=false` 不可见。
 
 ### 2.2 同线程双轮询
 
@@ -93,13 +91,13 @@ complete 的唯一输出形状为：
 
 core 把宿主工具参数视为不透明 JSON，因此 workspace、URL 和命令细则必须由 `mako-tools` 自己执行；core 的清单 `effect` 与现有审批模式负责“能否投递”。
 
-| 工具 | effect | read-only | on-request | full-access |
+| 工具 | effect | read-only | on-request | full-access（未注册 exec） |
 | --- | --- | --- | --- | --- |
 | files list/read | `read_only` | 自动执行 | 自动执行 | 自动执行 |
 | files write、network fetch | `side_effect` | 拒绝 | 按 core 既有审批语义询问 | 自动执行 |
-| process exec | `side_effect` + escape hatch | 拒绝 | 每次询问 | 每次仍询问 |
+| process exec | `side_effect` | 拒绝 | 每次询问 | 不适用；见下文收紧规则 |
 
-确认发生在 core，用户拒绝前不会收到 `type=call`。命令确认卡必须显示精确的 program、args、cwd、timeout，不接受“允许所有后续命令”。不在 macOS/Windows/Linux 条件编译里复制权限规则；平台差异只留在 Node 的路径/进程实现和可用程序探测中。
+纯 core 当前没有 per-tool approval 字段。只要注册 `mako__process__exec`，desktop 就把送给 core 的 `full-access` 收紧为 `on-request`，因此该 engine 的写入、网络和执行都按需确认；UI 同时显示用户选择和真实有效策略。确认仍只发生在 core，desktop 收到 `type=call` 后不叠加第二套审批。用户拒绝前不会收到 `type=call`。命令确认卡必须显示精确的 program、args、cwd、timeout，不接受“允许所有后续命令”。不在 macOS/Windows/Linux 条件编译里复制权限规则；平台差异只留在 Node 的路径/进程实现和可用程序探测中。
 
 ### 3.1 workspace 限界
 
@@ -263,7 +261,7 @@ light/dark 共用同一组语义 token，不机械反色：
 
 文档放行后实现作为一个事务完成，不拆 requirements/design/tasks 三件套。最小检查为：
 
-- 单元：23 符号声明；host poll 两步缓冲不丢消息；create 后注册顺序；所有重建/resume 路径不漏注册；`builtin_tools=false` 与 allowed/escape-hatch 配置。
+- 单元：23 符号声明；host poll 两步缓冲不丢消息；create 后注册顺序；所有重建/resume 路径不漏注册；`builtin_tools=false`、精确 `allowed_tools` 与 exec 启用时的有效审批收紧。
 - 单元：五个 schema/参数校验；路径穿越、绝对路径、symlink 逃逸、凭据目录、hash 冲突；URL scheme/origin/DNS/redirect/大小；exec allowlist、shell=false、cwd、env、输出/超时。
 - 单元：同一调度 tick 公平拉 event/host；call 只执行一次；complete 成功/失败；cancel-before-dispatch、cancel-in-flight、timeout、late/duplicate result、无效 envelope。
 - 集成：真实当前 dylib + 本地 fake OpenAI server + 临时 workspace；完成“读 -> 写 -> 结果 -> 下一轮模型”、GET 本地 fake（测试专用 origin/IP 注入）、无害 child process、取消和 resume。断言 `action_request` 不触发执行，拒绝时 host poll 为空。
@@ -275,7 +273,7 @@ light/dark 共用同一组语义 token，不机械反色：
 ## 8. 待裁决（含推荐默认值）
 
 - **D1 网络默认范围**：推荐 `allowed_origins=[]`，未配置时不注册 fetch；由用户在配置文件显式加入精确 HTTPS origin。若希望开箱联网，可改为任意公网 HTTPS，但 SSRF 外的内容外传面会明显扩大。
-- **D2 exec 默认 allowlist**：推荐首版仅 `git`、`rg` 和项目已实际使用的构建命令 basename，按配置显式增加；`mako__process__exec` 永远列入 `escape_hatch_tools`，即使 full-access 也逐次确认。
+- **D2 exec 默认 allowlist**：推荐首版仅 `git`、`rg` 和项目已实际使用的构建命令 basename，按配置显式增加；只要注册 `mako__process__exec`，desktop 就把有效审批模式收紧为 `on-request`，确保命令逐次确认。待 core 提供正式 per-tool policy 后才评估缩小收紧范围，不自行扩 ABI。
 - **D3 崩溃恢复语义**：推荐 MVP 明确为 at-least-once，不增加持久化执行账本；read/fetch 可重放，write 依 `expected_sha256` 防重复，exec 在 resume 后必须再次确认。只有出现不可幂等设备/付费动作时，才升级为持久化幂等账本。
 
 若接受以上推荐值，当前无其它架构阻塞点。

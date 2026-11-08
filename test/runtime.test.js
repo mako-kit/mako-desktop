@@ -211,8 +211,6 @@ function makeHarness({
       coreMissing
         ? { path: null, tried: ['/missing/libmako_core.dylib'] }
         : { path: '/missing-only-for-unit-test/libmako_core.dylib', tried: [] },
-    resolveWorker: () => ({ path: '/missing-only-for-unit-test/mako-worker' }),
-    workerDiagnostic: () => null,
     emit: (message) => messages.push(message),
     runtimeSearch: () => runtimeSearch,
   });
@@ -584,8 +582,6 @@ test('capability changes use the same loaded config and manager path', () => {
     SessionManager: Manager,
     SessionRegistry: class {},
     resolveCoreLibrary: () => ({ path: '/tmp/libmako_core.dylib', tried: [] }),
-    resolveWorker: () => ({ path: '/tmp/mako-worker' }),
-    workerDiagnostic: () => null,
     emit: (message) => messages.push(message),
     runtimeSearch: () => ({ resourcesPath: null }),
   });

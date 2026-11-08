@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-// dylib / worker 的运行时定位：环境变量 → 打包资源目录 → 开发路径。
+// dylib 的运行时定位：环境变量 → 打包资源目录 → 开发路径。
 // 返回解析结果和全部尝试过的路径，供启动自检与 fatal 提示使用。
 
 const LIBRARY_NAMES = Object.freeze({
@@ -11,10 +11,6 @@ const LIBRARY_NAMES = Object.freeze({
   win32: 'mako_core.dll',
   linux: 'libmako_core.so',
 });
-
-function workerName(platform) {
-  return platform === 'win32' ? 'mako-worker.exe' : 'mako-worker';
-}
 
 function libraryName(platform) {
   const name = LIBRARY_NAMES[platform];
@@ -72,38 +68,7 @@ function resolveCoreLibrary({
   });
 }
 
-function resolveWorker({
-  env = process.env,
-  platform = process.platform,
-  resourcesPath = null,
-  devRoots = defaultDevRoots(),
-  exists = fs.existsSync,
-} = {}) {
-  return resolveFrom({
-    envValue: env.MAKO_WORKER_PATH,
-    fileName: workerName(platform),
-    resourcesPath,
-    devRoots,
-    exists,
-  });
-}
-
-// worker 缺失诊断：工具执行依赖 worker 子进程（dogfood B1），core 只在第一次工具调用时才报错。
-function workerDiagnostic(worker) {
-  if (worker.path) {
-    return null;
-  }
-  return {
-    code: 'worker-missing',
-    level: 'warn',
-    message: '未找到 mako-worker：需要沙箱执行的工具（如写文件、命令）会失败。请设置 MAKO_WORKER_PATH，或重新构建 mako-core。',
-    tried: worker.tried,
-  };
-}
-
 module.exports = {
   defaultDevRoots,
-  workerDiagnostic,
   resolveCoreLibrary,
-  resolveWorker,
 };

@@ -17,7 +17,7 @@ const { defaultConfigPath, loadConfig } = require('../config');
 const { createCredentials } = require('../credentials');
 const { IMAGE_EXTENSIONS, ImageTokens } = require('../images');
 const { RuntimeController, RUNTIME_STATES } = require('../runtime');
-const { resolveCoreLibrary, resolveWorker, workerDiagnostic } = require('../runtime-paths');
+const { resolveCoreLibrary } = require('../runtime-paths');
 const { SessionManager } = require('../session-manager');
 const { SessionRegistry } = require('../session-registry');
 
@@ -28,8 +28,8 @@ let rendererReady = false;
 let shuttingDown = false;
 const pendingMessages = [];
 const sidebarBackground = Object.freeze({
-  dark: '#0e0e0e',
-  light: '#ededed',
+  dark: '#232a28',
+  light: '#eeeae2',
 });
 
 function post(message) {
@@ -75,8 +75,6 @@ function createRuntimeController() {
     SessionManager,
     SessionRegistry,
     resolveCoreLibrary,
-    resolveWorker,
-    workerDiagnostic,
     emit: post,
     runtimeSearch,
   });

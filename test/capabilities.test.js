@@ -17,18 +17,29 @@ test('the capability view lists configured servers with env names only', () => {
       ],
       skill_dir: '/skills/demo',
       skill_enabled: true,
+      host_tools: {
+        allowed_origins: ['https://example.com'],
+        exec_allowlist: ['git'],
+      },
     },
     { exists: (dir) => dir === '/skills/demo' },
   );
   assert.deepEqual(view, {
     imageSupport: true,
+    hostTools: {
+      files: true,
+      allowedOrigins: ['https://example.com'],
+      execAllowlist: ['git'],
+    },
     mcpServers: [
       { name: 'git', command: 'npx', args: ['-y', 'git'], envNames: ['GITHUB_TOKEN'], effect: 'network', enabled: false },
       { name: 'fs', command: 'node', args: [], envNames: [], effect: 'network', enabled: true },
     ],
     skill: { dir: '/skills/demo', exists: true, enabled: true },
   });
-  assert.equal(describeCapabilities({ mcp_servers: [] }).skill, null);
+  const empty = describeCapabilities({ mcp_servers: [] });
+  assert.equal(empty.skill, null);
+  assert.deepEqual(empty.hostTools, { files: true, allowedOrigins: [], execAllowlist: [] });
 });
 
 test('toggling rewrites only the target switch and keeps unknown fields', () => {

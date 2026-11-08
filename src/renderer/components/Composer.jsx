@@ -3,6 +3,8 @@ import AttachmentTray from './AttachmentTray.jsx';
 const actionLabels = {
   send: '发送',
   stop: '停止',
+  stopping: '停止中',
+  recovering: '恢复中',
   resume: '恢复',
 };
 
@@ -146,6 +148,7 @@ export default function Composer({
           <SendIcon />
           <StopIcon />
           <ResumeIcon />
+          <span className="action-label">{actionLabel}</span>
         </button>
       </div>
     </form>

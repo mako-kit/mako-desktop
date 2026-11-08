@@ -14,9 +14,9 @@ const binding = createBinding();
 const engine = binding.engineCreate(
   JSON.stringify({
     taskdir: path.join(root, 'task'),
-    workspace_root: path.join(root, 'workspace'),
     base_url: 'http://127.0.0.1:1/v1',
     model: 'fake',
+    builtin_tools: false,
   }),
 );
 

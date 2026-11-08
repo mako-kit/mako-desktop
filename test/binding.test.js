@@ -14,9 +14,9 @@ test('loads the real dylib, creates an engine, and reads IDLE', () => {
   const binding = createBinding();
   const config = JSON.stringify({
     taskdir: path.join(temp, 'task'),
-    workspace_root: path.join(temp, 'workspace'),
     base_url: 'http://127.0.0.1:1/v1',
     model: 'fake',
+    builtin_tools: false,
   });
 
   const engine = binding.engineCreate(config);
@@ -31,12 +31,12 @@ test('loads the real dylib, creates an engine, and reads IDLE', () => {
 test('surfaces synchronous C ABI errors through mako_last_error', () => {
   const binding = createBinding();
   assert.throws(
-    () => binding.engineCreate(JSON.stringify({ taskdir: '' })),
+    () => binding.engineCreate(JSON.stringify({ taskdir: '', builtin_tools: false })),
     /taskdir must not be empty/,
   );
 });
 
-test('exposes all 20 v8 symbols from mako_core.h', () => {
+test('exposes all 23 host-tools ABI symbols from mako_core.h', () => {
   const binding = createBinding();
   const expected = [
     // v3 的 13 个
@@ -61,14 +61,51 @@ test('exposes all 20 v8 symbols from mako_core.h', () => {
     'cancelQueued',
     'queueSnapshot',
     'nextRun',
+    // host-tools 追加 3 个
+    'registerHostTools',
+    'pollHostTool',
+    'completeHostTool',
   ];
-  assert.equal(expected.length, 20);
+  assert.equal(expected.length, 23);
   for (const name of expected) {
     assert.equal(typeof binding[name], 'function', `${name} is missing`);
   }
   assert.equal(binding.EXPORT_ALL, 0xffffffffffffffffn);
   assert.equal(binding.STEER_INJECTED, 0xffffffffffffffffn);
   assert.equal(typeof binding.encodeImages, 'function');
+});
+
+test('registers a host manifest once and polls the empty engine queue', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-host-binding-'));
+  const binding = createBinding();
+  const manifest = JSON.stringify({
+    schema_version: 1,
+    provider: 'mako-tools',
+    tools: [{
+      name: 'mako__files__read_text',
+      description: 'Read text',
+      input_schema: { type: 'object', additionalProperties: false },
+      effect: 'read_only',
+      timeout_ms: 1000,
+    }],
+  });
+  const engine = binding.engineCreate(JSON.stringify({
+    taskdir: path.join(temp, 'task'),
+    base_url: 'http://127.0.0.1:1/v1',
+    model: 'fake',
+    builtin_tools: false,
+  }));
+  try {
+    binding.registerHostTools(engine, manifest);
+    assert.equal(binding.pollHostTool(engine).code, CODES.POLL_EMPTY);
+    assert.throws(
+      () => binding.registerHostTools(engine, manifest),
+      (error) => error.code === CODES.ERR_STATE_MISUSE,
+    );
+  } finally {
+    binding.engineDestroy(engine);
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test('encodeImages produces a 4-byte zero frame for an empty list', () => {
@@ -122,10 +159,10 @@ test('submit_input with an empty frame drives a run just like submit', async () 
   const binding = createBinding();
   const config = JSON.stringify({
     taskdir: path.join(temp, 'task'),
-    workspace_root: path.join(temp, 'workspace'),
     base_url: 'http://127.0.0.1:1/v1',
     model: 'fake',
     model_timeout_ms: 1000,
+    builtin_tools: false,
   });
   const engine = binding.engineCreate(config);
   try {
@@ -145,9 +182,9 @@ test('the input queue snapshot is empty and cancel_queued is a no-op when nothin
   const engine = binding.engineCreate(
     JSON.stringify({
       taskdir: path.join(temp, 'task'),
-      workspace_root: path.join(temp, 'workspace'),
       base_url: 'http://127.0.0.1:1/v1',
       model: 'fake',
+      builtin_tools: false,
     }),
   );
   try {
@@ -168,10 +205,10 @@ test('poll, export, and load round-trip through length-prefixed buffers', async 
   const config = (taskdir) =>
     JSON.stringify({
       taskdir,
-      workspace_root: path.join(temp, 'workspace'),
       base_url: 'http://127.0.0.1:1/v1',
       model: 'fake',
       model_timeout_ms: 1000,
+      builtin_tools: false,
     });
 
   const source = binding.engineCreate(config(path.join(temp, 'source')));

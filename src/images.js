@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 
 // 图片附件的路径令牌：只有本进程选图框返回过的文件才能随消息提交。
-// core 对宿主传入的图片路径不做 read_paths 检查（头文件："the host is responsible"），
+// core 对宿主传入的图片路径不做文件边界检查（头文件："the host is responsible"），
 // 所以 renderer 永远拿不到也传不进路径，只能传 token。
 
 const IMAGE_EXTENSIONS = Object.freeze(['png', 'jpg', 'jpeg', 'gif', 'webp']);

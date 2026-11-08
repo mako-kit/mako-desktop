@@ -1,3 +1,5 @@
+import { presentTool } from '../lib/tool-presentation.mjs';
+
 export const loadingLabels = Object.freeze({
   running: '思考中…',
   cancelling: '取消中…',
@@ -105,6 +107,7 @@ function handleEvent(state, envelope) {
   }
 
   if (event.type === 'action_request') {
+    const presentation = presentTool(text(event.tool), event.args);
     const index = state.items.findIndex(
       (item) =>
         item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
@@ -117,6 +120,8 @@ function handleEvent(state, envelope) {
           ...existing,
           tool: text(event.tool),
           args: event.args,
+          ...presentation,
+          hostState: existing.hostState || 'requested',
         }),
         loading: existing.kind === 'confirm' ? HIDDEN_LOADING : thinkingLoading(state),
         emptyStateDismissed: true,
@@ -128,12 +133,15 @@ function handleEvent(state, envelope) {
         callId: event.call_id,
         tool: text(event.tool),
         args: event.args,
+        ...presentation,
+        hostState: 'requested',
       }),
       loading: thinkingLoading(state),
     };
   }
 
   if (event.type === 'need_confirm') {
+    const presentation = presentTool(text(event.tool), event.args);
     const index = state.items.findIndex(
       (item) =>
         item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
@@ -147,6 +155,8 @@ function handleEvent(state, envelope) {
           kind: 'confirm',
           tool: text(event.tool),
           args: event.args,
+          ...presentation,
+          hostState: 'approval',
           disabled: existing.disabled === true || state.phase !== 'running',
         }),
         loading: HIDDEN_LOADING,
@@ -159,6 +169,8 @@ function handleEvent(state, envelope) {
         callId: event.call_id,
         tool: text(event.tool),
         args: event.args,
+        ...presentation,
+        hostState: 'approval',
         disabled: state.phase !== 'running',
       }),
       loading: HIDDEN_LOADING,
@@ -175,6 +187,10 @@ function handleEvent(state, envelope) {
       tool: source ? source.tool : '',
       isError: Boolean(event.is_error),
       summary: text(event.summary),
+      toolType: source?.toolType || 'tool',
+      toolTypeLabel: source?.toolTypeLabel || '工具',
+      target: source?.target || '',
+      fullResult: source?.hostResult,
     };
     if (hasOwn(event, 'error_reason') && event.error_reason !== null) {
       result.errorReason = text(event.error_reason);
@@ -205,7 +221,7 @@ function handleEvent(state, envelope) {
     if (hasOwn(event, 'retryable')) {
       error.retryable = event.retryable !== false;
     }
-    if (hasOwn(event, 'http_status') && event.http_status !== null) {
+    if (hasOwn(event, 'http_status')) {
       error.httpStatus = event.http_status;
     }
     return {
@@ -274,6 +290,36 @@ export function conversationReducer(state, action) {
       };
     case 'event':
       return handleEvent(state, action.envelope);
+    case 'host-tool-state': {
+      const update = action.state || {};
+      const index = state.items.findIndex(
+        (item) =>
+          item.callId === update.call_id && (item.kind === 'action' || item.kind === 'confirm'),
+      );
+      const presentation = presentTool(update.tool, update.arguments);
+      if (index < 0) {
+        return appendItem(state, {
+          kind: 'action',
+          callId: update.call_id,
+          tool: text(update.tool),
+          args: update.arguments,
+          ...presentation,
+          hostState: update.state,
+          ...(hasOwn(update, 'result') ? { hostResult: update.result } : {}),
+        });
+      }
+      const existing = state.items[index];
+      return {
+        ...state,
+        items: replaceItem(state.items, index, {
+          ...existing,
+          ...presentation,
+          hostState: update.state,
+          requestId: update.request_id,
+          ...(hasOwn(update, 'result') ? { hostResult: update.result } : {}),
+        }),
+      };
+    }
     case 'notice': {
       const message = text(action.message);
       return appendItem(state, { kind: 'notice', message });
