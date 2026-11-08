@@ -136,10 +136,26 @@ function createBinding(options = {}) {
   const types = declareTypes(koffi);
   const fn = (name, result, args) => library.func(name, result, args);
 
-  // 全部 23 个 mako_* 函数声明（旧 20 个 + host-tools 追加 3 个）。
+  // 全部 27 个正式 mako_* 函数声明。
   const api = {
     engineCreate: fn('mako_engine_create', 'int32_t', ['const uint8_t *', 'size_t', types.engineOut]),
+    engineCreateWithApiKey: fn('mako_engine_create_with_api_key', 'int32_t', [
+      'const uint8_t *',
+      'size_t',
+      'const uint8_t *',
+      'size_t',
+      types.engineOut,
+    ]),
     load: fn('mako_load', 'int32_t', [
+      'const uint8_t *',
+      'size_t',
+      'const uint8_t *',
+      'size_t',
+      types.engineOut,
+    ]),
+    loadWithApiKey: fn('mako_load_with_api_key', 'int32_t', [
+      'const uint8_t *',
+      'size_t',
       'const uint8_t *',
       'size_t',
       'const uint8_t *',
@@ -170,6 +186,26 @@ function createBinding(options = {}) {
     ]),
     continueTaskInput: fn('mako_continue_task_input', 'int32_t', [
       types.enginePtr,
+      'const uint8_t *',
+      'size_t',
+      'const uint8_t *',
+      'size_t',
+      types.runOut,
+    ]),
+    submitInputWithOptions: fn('mako_submit_input_with_options', 'int32_t', [
+      types.enginePtr,
+      'const uint8_t *',
+      'size_t',
+      'const uint8_t *',
+      'size_t',
+      'const uint8_t *',
+      'size_t',
+      types.runOut,
+    ]),
+    continueTaskInputWithOptions: fn('mako_continue_task_input_with_options', 'int32_t', [
+      types.enginePtr,
+      'const uint8_t *',
+      'size_t',
       'const uint8_t *',
       'size_t',
       'const uint8_t *',
@@ -312,6 +348,47 @@ function createBinding(options = {}) {
     );
   }
 
+  function submitWithOptions(operation, invoke, engine, goal, images, options) {
+    const goalBytes = utf8(goal);
+    const frame = encodeImages(images);
+    const optionsBytes = utf8(JSON.stringify(options || {}));
+    const out = [null];
+    return createdHandle(
+      operation,
+      invoke(
+        engine,
+        goalBytes,
+        goalBytes.length,
+        frame,
+        frame.length,
+        optionsBytes,
+        optionsBytes.length,
+        out,
+      ),
+      out,
+    );
+  }
+
+  function loadWithApiKeyHandle(configJson, envelopeJson, apiKey) {
+    const config = utf8(configJson);
+    const envelope = utf8(envelopeJson);
+    const key = utf8(apiKey);
+    const out = [null];
+    return createdHandle(
+      'mako_load_with_api_key',
+      api.loadWithApiKey(
+        config,
+        config.length,
+        envelope,
+        envelope.length,
+        key,
+        key.length,
+        out,
+      ),
+      out,
+    );
+  }
+
   return Object.freeze({
     CODES,
     EXPORT_ALL,
@@ -325,6 +402,17 @@ function createBinding(options = {}) {
       return createdHandle('mako_engine_create', api.engineCreate(config, config.length, out), out);
     },
 
+    engineCreateWithApiKey(configJson, apiKey) {
+      const config = utf8(configJson);
+      const key = utf8(apiKey);
+      const out = [null];
+      return createdHandle(
+        'mako_engine_create_with_api_key',
+        api.engineCreateWithApiKey(config, config.length, key, key.length, out),
+        out,
+      );
+    },
+
     load(configJson, envelopeJson) {
       const config = utf8(configJson);
       const envelope = utf8(envelopeJson);
@@ -336,6 +424,10 @@ function createBinding(options = {}) {
       );
     },
 
+    loadWithApiKey(configJson, envelopeJson, apiKey) {
+      return loadWithApiKeyHandle(configJson, envelopeJson, apiKey);
+    },
+
     loadRegistered(configJson, envelopeJson, manifestJson) {
       const config = utf8(configJson);
       const envelope = utf8(envelopeJson);
@@ -345,6 +437,21 @@ function createBinding(options = {}) {
         api.load(config, config.length, envelope, envelope.length, out),
         out,
       );
+      try {
+        const manifest = utf8(manifestJson);
+        expectOk(
+          'mako_register_host_tools',
+          api.registerHostTools(engine, manifest, manifest.length),
+        );
+        return engine;
+      } catch (error) {
+        api.engineDestroy(engine);
+        throw error;
+      }
+    },
+
+    loadRegisteredWithApiKey(configJson, envelopeJson, apiKey, manifestJson) {
+      const engine = loadWithApiKeyHandle(configJson, envelopeJson, apiKey);
       try {
         const manifest = utf8(manifestJson);
         expectOk(
@@ -393,6 +500,28 @@ function createBinding(options = {}) {
         engine,
         goal,
         images,
+      );
+    },
+
+    submitInputWithOptions(engine, goal, images = [], options = {}) {
+      return submitWithOptions(
+        'mako_submit_input_with_options',
+        api.submitInputWithOptions,
+        engine,
+        goal,
+        images,
+        options,
+      );
+    },
+
+    continueTaskInputWithOptions(engine, goal, images = [], options = {}) {
+      return submitWithOptions(
+        'mako_continue_task_input_with_options',
+        api.continueTaskInputWithOptions,
+        engine,
+        goal,
+        images,
+        options,
       );
     },
 

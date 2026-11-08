@@ -10,29 +10,12 @@ const { pathToFileURL } = require('node:url');
 const { createBinding, CODES } = require('../src/binding');
 const { createCredentials } = require('../src/credentials');
 const { loadConfig } = require('../src/config');
-const { testModelConnection } = require('../src/model-connection');
+const { fetchModelCatalog } = require('../src/model-catalog');
 const { RuntimeController, RUNTIME_STATES } = require('../src/runtime');
 const { resolveCoreLibrary } = require('../src/runtime-paths');
 const { SessionManager } = require('../src/session-manager');
 const { SessionRegistry } = require('../src/session-registry');
 const { startFakeModel, textReply, waitFor } = require('./fake-model-server');
-
-let ambientKey;
-let hadAmbientKey = false;
-
-test.before(() => {
-  hadAmbientKey = Object.prototype.hasOwnProperty.call(process.env, 'MAKO_API_KEY');
-  ambientKey = process.env.MAKO_API_KEY;
-  delete process.env.MAKO_API_KEY;
-});
-
-test.after(() => {
-  if (hadAmbientKey) {
-    process.env.MAKO_API_KEY = ambientKey;
-  } else {
-    delete process.env.MAKO_API_KEY;
-  }
-});
 
 function tempRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mako-onboarding-'));
@@ -64,12 +47,23 @@ function makeHarness({ root, config = {} } = {}) {
   let bindingCreations = 0;
   writeConfig(configPath, base, config);
 
-  const credentials = createCredentials({ authPath, env });
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(`encrypted:${value}`, 'utf8'),
+    decryptString: (value) => value.toString('utf8').slice('encrypted:'.length),
+  };
+  const credentials = createCredentials({
+    userDataDir: base,
+    authPath,
+    env,
+    safeStorage,
+    platform: 'darwin',
+  });
   const controller = new RuntimeController({
     userDataDir: base,
     configPath,
     credentials,
-    loadConfig,
+    loadConfig: (options) => loadConfig({ ...options, env }),
     createBinding: (options) => {
       bindingCreations += 1;
       return createBinding(options);
@@ -85,6 +79,7 @@ function makeHarness({ root, config = {} } = {}) {
     root: base,
     configPath,
     authPath,
+    credentialStorePath: credentials.storePath,
     env,
     credentials,
     controller,
@@ -112,7 +107,7 @@ async function closeHarness(harness, server) {
   fs.rmSync(harness.root, { recursive: true, force: true });
 }
 
-test('missing credential blocks runtime; saving auth (0600) enables a real core turn', async () => {
+test('missing credential blocks runtime; saving encrypted credentials enables a real core turn', async () => {
   const server = await startFakeModel(() => textReply('hello from the real core'));
   const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
   const key = 'auth-file-secret-key';
@@ -136,7 +131,10 @@ test('missing credential blocks runtime; saving auth (0600) enables a real core 
     assert.equal(saved.ok, true);
     assert.equal(saved.savedKey, true);
     assert.equal(saved.applied, false);
-    assert.equal(fs.statSync(harness.authPath).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(harness.credentialStorePath).mode & 0o777, 0o600);
+    const encrypted = fs.readFileSync(harness.credentialStorePath, 'utf8');
+    assert.equal(encrypted.includes(key), false);
+    assert.match(encrypted, /electron-safe-storage-v1/);
 
     const retried = await harness.controller.retryModelAccess();
     assert.equal(retried.ok, true);
@@ -240,6 +238,8 @@ function startStatusServer(status, body) {
     request.on('end', () => {
       requests.push({
         body: raw,
+        method: request.method,
+        url: request.url,
         authorization: request.headers.authorization,
       });
       response.writeHead(status, { 'content-type': 'application/json' });
@@ -263,7 +263,7 @@ function startStatusServer(status, body) {
   });
 }
 
-test('connection test is minimal, classifies status, redacts the key and never builds an engine', async () => {
+test('connection test uses GET /models, classifies status, and never builds an engine', async () => {
   const server = await startStatusServer(401, '{"error":"denied"}');
   const harness = makeHarness();
   const key = 'sk-connection-secret-value';
@@ -285,13 +285,10 @@ test('connection test is minimal, classifies status, redacts the key and never b
     assert.equal(harness.bindingCreations(), 0);
 
     assert.equal(server.requests.length, 1);
+    assert.equal(server.requests[0].method, 'GET');
+    assert.equal(server.requests[0].url, '/v1/models');
     assert.equal(server.requests[0].authorization, `Bearer ${key}`);
-    const body = JSON.parse(server.requests[0].body);
-    assert.deepEqual(body, {
-      model: 'fake-model',
-      messages: [{ role: 'user', content: 'ping' }],
-      max_tokens: 1,
-    });
+    assert.equal(server.requests[0].body, '');
     for (const forbidden of ['workspace', 'taskdir', 'TaskMemo', 'history', 'tools']) {
       assert.equal(server.requests[0].body.includes(forbidden), false);
     }
@@ -300,9 +297,8 @@ test('connection test is minimal, classifies status, redacts the key and never b
   }
 
   const timeoutKey = 'sk-timeout-secret-value';
-  const timeout = await testModelConnection({
+  const timeout = await fetchModelCatalog({
     baseUrl: 'http://127.0.0.1:1/v1',
-    model: 'fake-model',
     apiKey: timeoutKey,
     timeoutMs: 10,
     fetchImpl: (_url, options) =>

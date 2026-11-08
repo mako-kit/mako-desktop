@@ -320,6 +320,7 @@ test('toCoreConfig exposes only the registered desktop host tools', () => {
     taskdir: '/sessions/s1/task',
     base_url: 'http://x/v1',
     model: 'm',
+    reasoning_effort_support: 'unknown',
     builtin_tools: false,
     allowed_tools: ['mako__files__read_text', 'mako__process__exec'],
     approval_mode: 'on-request',

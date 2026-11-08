@@ -1,6 +1,6 @@
 # mako-desktop 多模型连接与 Composer 切换 MVP
 
-> 状态：按架构 review 修订，待再次审核，未开始实现。本文是单文件实施规格；只约束 `mako-desktop`，不修改 `mako-core`。显式凭证 ABI 以 `mako-core` 提交 `2ff465d` 的 `include/mako_core.h` 为准；尚未提交的 per-run model/reasoning 接口只记为依赖，不预声明或消费其签名。
+> 状态：架构审核通过，实施中。本文是单文件实施规格；只约束 `mako-desktop`，不修改 `mako-core`。C ABI 以 `mako-core` 提交 `845ba76` 的 27-function `include/mako_core.h` 为准。
 
 ## 1. 结论与范围
 
@@ -32,8 +32,7 @@
 - `mako.config.json` 目前只有一套全局 `base_url/model`；
 - `auth.json` 目前只有一个 `{api_key}`；
 - `RuntimeController.engineCreate()` 仍通过临时修改进程环境注入全局凭证；多连接实现禁止沿用该路径；
-- 已提交的 25-symbol C ABI 提供 `mako_engine_create_with_api_key` 与 `mako_load_with_api_key`，显式 key 按 engine 隔离且不回退进程环境；
-- 提交 `2ff465d` 仍在 `create/load` 时固定 `base_url/model`，没有已提交的逐回合 model/reasoning 字段；core owner 正在实现该能力，但未提交内容不是本 spec 可消费的接口；
+- 已提交的 27-function C ABI 提供显式 key create/load 与带 options 的 submit/continue；key/base URL 按 engine 隔离，model/reasoning 按新 run 冻结；
 - 现有“测试连接”会 POST `chat/completions`，不得被模型列表刷新复用；
 - `sessions.json` 没有连接、模型或推理强度快照，core 也不提供历史对话回放。
 
@@ -99,7 +98,7 @@
 - `applied`：core/provider 确认按所选强度发送；
 - `downgraded`：请求值与实际值不同，UI 必须同时显示二者和原因。
 
-当前已提交的 25-symbol core 只能产生 `requested=auto, effective=auto, status=omitted`。在 per-run model/reasoning 正式提交并审核前，不得把 `低/中/高` 写成 `applied`，也不得猜测未提交参数。
+正式 options JSON 只允许 `model` 与 `reasoning_effort`。`auto` 省略 provider reasoning 字段；`low/medium/high` 只有连接的 `reasoning_effort_support=supported` 才可提交，否则 core 在写 journal 前失败。
 
 每次 core 接受新 run 时，renderer 时间线条目绑定一份不可变的当次有效快照；后来切换只影响后续新消息。session registry 持久化当前会话下一次恢复要使用的最后有效快照。由于当前 core 不回放旧对话，本 MVP 不另造一份 transcript；进程重启后只承诺在会话标题/SessionPanel/Composer 显示持久化快照，不伪造已消失的旧消息。待 core 提供稳定 run ID 与历史回放后，再补跨重启的逐回合快照映射。
 
@@ -281,9 +280,9 @@ Composer 工具栏在附件按钮旁显示两个紧凑控件：
 
 ### 7.3 reasoning 的诚实降级
 
-提交 `2ff465d` 下只有“自动”可用，`低/中/高` 显示但禁用，提示“per-run 模型/推理接口正在 core 实现，尚未形成可消费契约”。选择器存在不等于能力已落地；desktop 不读取或绑定 core 工作区的未提交签名。
+`自动` 始终可选；连接声明 `reasoning_effort_support=supported` 时启用 `低/中/高`，`unknown/unsupported` 时禁用并解释原因。desktop 不探测或猜测 provider 能力。
 
-正式接口落地后：
+正式接口语义：
 
 - `auto` 映射为“不发送显式 reasoning 字段”；
 - `low/medium/high` 只有在 core 确认实际发出后才能记为 `applied`；
@@ -304,10 +303,12 @@ Composer 工具栏在附件按钮旁显示两个紧凑控件：
 
 ### 8.2 正式显式凭证 ABI
 
-`mako-core` 提交 `2ff465d` 已把正式 C ABI 从 23 symbols 增加到 25 symbols。desktop binding 必须按已提交头文件声明并使用：
+`mako-core` 提交 `845ba76` 的正式 C ABI 共 27 个函数。desktop binding 必须按已提交头文件声明并使用：
 
 - `mako_engine_create_with_api_key(config_json, config_len, api_key, api_key_len, out_engine)`；
 - `mako_load_with_api_key(config_json, config_len, envelope_json, envelope_len, api_key, api_key_len, out_engine)`。
+- `mako_submit_input_with_options(engine, goal, images, options_json, out_run)`；
+- `mako_continue_task_input_with_options(engine, goal, images, options_json, out_run)`。
 
 头文件契约是：key 必须为非空 UTF-8；输入 bytes 只在调用期间借用，成功后复制到该 engine；显式入口不读、不写、也不回退进程环境；key 不进入 config、prompt、event、tool、TaskMemo export、日志或诊断。`mcp_servers[].env` 使用显式入口时必须为空；若现有 config 含该字段，desktop 返回明确配置错误，不得改用 legacy 环境变量入口绕过。
 
@@ -315,7 +316,7 @@ Composer 工具栏在附件按钮旁显示两个紧凑控件：
 
 ### 8.3 连接重建与下一回合设置
 
-切换 connection/base URL/credential 需要在 idle 边界重建 engine；同一连接内的 model/reasoning 变化等待已提交的 per-run 接口，直接附着到下一条新消息，不通过重建模拟。连接重建顺序固定为：
+切换 connection/base URL/credential 需要在 idle 边界重建 engine；同一 endpoint/credential 内的 model/reasoning 直接通过 per-run options 附着到下一条新消息，不通过重建模拟。连接重建顺序固定为：
 
 ```text
 确认无 active run / turnPromise / queue drain / needs-resume
@@ -332,7 +333,7 @@ Composer 工具栏在附件按钮旁显示两个紧凑控件：
 
 任一步失败都不得发布候选值为已生效。若旧 engine 已关闭，desktop 用旧 snapshot 尝试恢复；恢复也失败才进入 `runtime-fatal`，同时保留旧持久化 snapshot 供下次启动修复。不得为了应用选择而取消用户正在运行的回合。
 
-下一条消息提交前，desktop 从 `pendingModelSettings` 构造正式 per-run 参数；只有 core 接受 run 并返回实际值后才更新 session snapshot。接口尚未提交时 model/reasoning 应用保持禁用，不能退回 config 字段、provider 私有参数或 engine 重建来伪装逐回合支持。
+下一条消息提交前，desktop 从 `pendingModelSettings` 构造只含 `model/reasoning_effort` 的 options；调用返回 run 即冻结并更新 session snapshot。`resume` 没有 options 参数，必须使用 TaskMemo 已持久化的未完成 run options；UI/session snapshot 只负责显示与 endpoint/credential 复原，绝不覆盖 resume 值。
 
 ### 8.4 实际值展示
 
@@ -347,17 +348,14 @@ SessionPanel 每行显示 `connectionName · model`，当前会话再显示 reas
 - 用户触发的安全 `GET /models` 与内存缓存；
 - Composer 控件、busy/needs-resume 禁用、session snapshot 展示；
 - 全局 current 只影响新 session、连接引用保护和显式“更新 session”；
-- 25-symbol binding、显式 key 的 create/load/recover、connection idle 重建和 fake binding/fake provider 测试。
+- 27-function binding、显式 key 的 create/load/recover、per-run options、connection idle 重建和 fake binding/fake provider 测试。
 
-这些部分虽可由 desktop 完成，本任务仍只写 spec；必须等总架构 review 后一起实施。显式凭证 ABI 已不再是 core 阻塞项，剩余依赖是 desktop 采用与 per-run 正式契约。
+上述接口均已正式提交，本轮直接实施，不再等待其它平台规格。
 
-### 9.2 进行中的 core 依赖与产品接缝
+### 9.2 已知非阻塞接缝
 
-1. **per-run model/reasoning。** core owner 正在实现，当前工作区未提交；desktop 只等待正式 commit、头文件/事件契约和测试，不读取、复制或消费未提交签名。正式契约需要覆盖 model、`auto/low/medium/high`、submit/continue/queue/resume 作用域、实际 effective 值及 structured unsupported。
-2. **实际值可观测性。** core 必须让 desktop 确认 model/reasoning 是 applied、omitted 还是 downgraded/unsupported；否则 desktop 只能显示用户偏好，不能满足“实际使用”口径。
-3. **product load 工作流。** `load_with_api_key` 已正式存在，但当前 SessionManager 没有 product load 路径；架构仍需确认 session snapshot 与 envelope 的配对、目标 taskdir、host tools 重注册及 UI 入口。
-
-完整功能的放行条件是 per-run 接口正式提交并通过总架构审核。审核前，desktop 可以按正式 25-symbol ABI完成安全凭证设计与 binding 方案，但不得启用 Composer 的逐回合 model/reasoning，也不得读取 core owner 的未提交实现。
+- `load_with_api_key` 已正式存在，但当前产品没有 TaskMemo import UI；本轮保证 binding 与未来 load 路径可用，不额外扩产品入口。
+- core 的 wait/wakeup ABI 已另行推进；本轮保留现有固定间隔 poll，不发明 desktop 私有 ABI，也不因此阻塞模型连接。
 
 ## 10. 最小验证与验收
 
@@ -366,19 +364,19 @@ SessionPanel 每行显示 `connectionName · model`，当前会话再显示 reas
 - 配置迁移：旧 config/auth/session、遗留明文只迁移到 safeStorage 密文、未知字段保留、分步崩溃 fail closed；
 - 连接 CRUD：稳定 ID、同名拒绝、current/last/referenced 删除保护、编辑不改变旧 session snapshot；
 - 凭证：按 ref 隔离、替换/删除、密文文件 `0600`、macOS/Windows/Linux 安全后端、Linux `basic_text/unknown` 拒绝、安全后端不可用时 env-only、所有 IPC/日志/错误不含 key；
-- C ABI：25 symbols 精确声明；所有 create/load/recover 只走显式 key 入口；两个并存 engine 使用不同 key；无 `process.env` 临时修改或 legacy fallback；
+- C ABI：27 functions 精确声明；所有 create/load/recover 只走显式 key 入口；submit/continue 使用 options 入口；无 `process.env` 临时修改或 legacy fallback；
 - 模型列表：只由按钮触发、正确 `/models` URL/Bearer/GET/no body、无自动公网请求、重定向拒绝、10 秒超时、1 MiB 上限；
 - 模型解析：官方 list、兼容的缺省 `object`、空列表、重复 ID、坏 JSON/shape、401/403、404/405/501、429、5xx、TLS/超时；
 - Composer：新 session 继承 current，旧 session 不漂移，busy/queue/needs-resume 禁用；connection 先安全重建，model/reasoning 待正式 per-run 接口后只作用于下一条消息；
 - 生命周期：所有 create/recover/load 路径使用正确 snapshot/key 并重注册 host tools，失败不发布候选快照；显式入口下 `mcp_servers[].env` 非空必须报错；
-- reasoning：提交 `2ff465d` 只有 auto；未提交 per-run 签名不消费；未来 unsupported 降级有明确提示，requested/effective 均记录；
+- reasoning：`auto` 省略 provider 字段；非自动只在 support=supported 时提交；unsupported 在 journal 前失败且不伪装生效；
 - 展示：设置、SessionPanel、Composer 和当前回合标签读取同一份有效 snapshot。
 
 网络测试只使用本地 fake OpenAI-compatible server 和 fake key；不得访问真实 provider、调用 `chat/completions` 或产生费用。未来实施的最低回归命令为 `npm run test:unit`、`npm run test:integration`、`npm run build`，并执行 `git diff --check`。本期不以截图、录屏或 evidence 脚本验收。
 
 ## 11. 明确不做
 
-- 不修改 `mako-core`；只消费 `2ff465d` 已提交的 25-symbol ABI，不预声明未提交的 per-run model/reasoning 签名；
+- 不修改 `mako-core`；只消费 `845ba76` 已提交的 27-function ABI；
 - 不自动探测公网模型、不猜供应商、不调用生成接口验证连接；
 - 不引入 `keytar`、第三方 secret store、新 npm 依赖、OAuth、组织/项目选择器或 provider 专用 UI；系统安全能力只经 Electron 内建 `safeStorage` 使用；
 - 不按域名维护模型能力表，不把 `/models` 列表当能力证明；

@@ -36,12 +36,40 @@ test('surfaces synchronous C ABI errors through mako_last_error', () => {
   );
 });
 
-test('exposes all 23 host-tools ABI symbols from mako_core.h', () => {
+test('explicit-key create and per-run options use the committed ABI', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-explicit-key-'));
+  const binding = createBinding();
+  const engine = binding.engineCreateWithApiKey(
+    JSON.stringify({
+      taskdir: path.join(temp, 'task'),
+      base_url: 'http://127.0.0.1:1/v1',
+      model: 'engine-default',
+      reasoning_effort_support: 'supported',
+      builtin_tools: false,
+    }),
+    'per-engine-test-key',
+  );
+  try {
+    const run = binding.submitInputWithOptions(engine, 'hello', [], {
+      model: 'run-model',
+      reasoning_effort: 'low',
+    });
+    assert.ok(run);
+    binding.runDestroy(run);
+  } finally {
+    binding.engineDestroy(engine);
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('exposes all 27 ABI functions from mako_core.h', () => {
   const binding = createBinding();
   const expected = [
     // v3 的 13 个
     'engineCreate',
+    'engineCreateWithApiKey',
     'load',
+    'loadWithApiKey',
     'engineDestroy',
     'runDestroy',
     'submit',
@@ -56,6 +84,8 @@ test('exposes all 23 host-tools ABI symbols from mako_core.h', () => {
     // v6/v8 新增 7 个
     'submitInput',
     'continueTaskInput',
+    'submitInputWithOptions',
+    'continueTaskInputWithOptions',
     'steer',
     'enqueue',
     'cancelQueued',
@@ -66,7 +96,7 @@ test('exposes all 23 host-tools ABI symbols from mako_core.h', () => {
     'pollHostTool',
     'completeHostTool',
   ];
-  assert.equal(expected.length, 23);
+  assert.equal(expected.length, 27);
   for (const name of expected) {
     assert.equal(typeof binding[name], 'function', `${name} is missing`);
   }

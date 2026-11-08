@@ -8,6 +8,9 @@ const { writeJsonAtomic } = require('./json-file');
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MODEL = 'gpt-4o-mini';
+const LEGACY_CONNECTION_ID = 'legacy-default';
+const MODEL_CONNECTIONS_VERSION = 1;
+const REASONING_SUPPORT = Object.freeze(['unknown', 'supported', 'unsupported']);
 const CONFIG_RELATIVE_PATH = path.join('.mako', 'mako.config.json');
 const API_KEY_PLACEHOLDER = '${MAKO_API_KEY}';
 const ANY_PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -78,14 +81,14 @@ function choose(...values) {
   return '';
 }
 
-// api_key 在 config 里只是一条固定说明：key 永远来自 env 或 auth.json。
+// api_key 在 config 里只是一条固定说明：key 永远来自 env 或宿主安全凭证存储。
 function assertApiKeyField(config) {
   if (!Object.hasOwn(config, 'api_key')) {
     return;
   }
   if (config.api_key !== API_KEY_PLACEHOLDER) {
     throw new Error(
-      `config field api_key must be exactly "${API_KEY_PLACEHOLDER}"; store the key in auth.json or MAKO_API_KEY`,
+      `config field api_key must be exactly "${API_KEY_PLACEHOLDER}"; use secure credential storage or MAKO_API_KEY`,
     );
   }
 }
@@ -115,6 +118,97 @@ function normalizeModel(value) {
   return trimmed;
 }
 
+function normalizeReasoningSupport(value = 'unknown') {
+  const normalized = typeof value === 'string' ? value.trim() : '';
+  if (!REASONING_SUPPORT.includes(normalized)) {
+    throw new Error(`reasoning_effort_support must be one of ${REASONING_SUPPORT.join(', ')}`);
+  }
+  return normalized;
+}
+
+function normalizeModelConnection(value, index = 0) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`model_connections[${index}] must be an object`);
+  }
+  const id = typeof value.id === 'string' ? value.id.trim() : '';
+  const name = typeof value.name === 'string' ? value.name.trim() : '';
+  if (!id) throw new Error(`model_connections[${index}].id must be non-empty`);
+  if (!name) throw new Error(`model_connections[${index}].name must be non-empty`);
+  const credentialRef = `connection:${id}`;
+  if (value.credential_ref !== undefined && value.credential_ref !== credentialRef) {
+    throw new Error(`model_connections[${index}].credential_ref must match its id`);
+  }
+  return {
+    id,
+    name,
+    base_url: normalizeBaseUrl(value.base_url, `model_connections[${index}].base_url`),
+    model: normalizeModel(value.model),
+    credential_ref: credentialRef,
+    reasoning_effort_support: normalizeReasoningSupport(
+      value.reasoning_effort_support || 'unknown',
+    ),
+  };
+}
+
+function modelConnectionsField(fileConfig, fallback) {
+  const raw = fileConfig.model_connections;
+  if (raw === undefined || raw === null) {
+    const connection = normalizeModelConnection({
+      id: LEGACY_CONNECTION_ID,
+      name: '默认连接',
+      base_url: fallback.baseUrl,
+      model: fallback.model,
+      credential_ref: `connection:${LEGACY_CONNECTION_ID}`,
+      reasoning_effort_support: fileConfig.reasoning_effort_support || 'unknown',
+    });
+    return { connections: [connection], currentId: connection.id, migrated: true };
+  }
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error('config field model_connections must be a non-empty array');
+  }
+  const connections = raw.map(normalizeModelConnection);
+  const ids = new Set();
+  const names = new Set();
+  for (const connection of connections) {
+    const folded = connection.name.toLocaleLowerCase();
+    if (ids.has(connection.id)) throw new Error(`duplicate model connection id ${connection.id}`);
+    if (names.has(folded)) throw new Error(`duplicate model connection name ${connection.name}`);
+    ids.add(connection.id);
+    names.add(folded);
+  }
+  const currentId = typeof fileConfig.current_model_connection_id === 'string'
+    ? fileConfig.current_model_connection_id.trim()
+    : '';
+  if (!ids.has(currentId)) {
+    throw new Error('config field current_model_connection_id must reference a connection');
+  }
+  return { connections, currentId, migrated: false };
+}
+
+function updateModelConnectionsConfig(configPath, { connections, currentId }) {
+  const normalized = connections.map(normalizeModelConnection);
+  modelConnectionsField(
+    { model_connections: normalized, current_model_connection_id: currentId },
+    { baseUrl: DEFAULT_BASE_URL, model: DEFAULT_MODEL },
+  );
+  const config = readConfigFile(configPath);
+  assertApiKeyField(config);
+  const next = {
+    ...config,
+    model_connections_version: MODEL_CONNECTIONS_VERSION,
+    model_connections: normalized,
+    current_model_connection_id: currentId,
+  };
+  writeJsonAtomic(configPath, next);
+  return next;
+}
+
+function currentModelConnection(config) {
+  return config.model_connections.find(
+    (connection) => connection.id === config.current_model_connection_id,
+  );
+}
+
 // 只更新非敏感模型字段；读-改-写保留未知字段与既有占位。
 function updateModelConfig(configPath, { baseUrl, model } = {}) {
   const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
@@ -142,17 +236,30 @@ function loadConfig({
 
   const fileConfig = readConfigFile(configPath);
   assertApiKeyField(fileConfig);
-  const config = {
-    base_url: choose(
+  const legacyBaseUrl = normalizeBaseUrl(choose(
       expandEnv(stringField(fileConfig, 'base_url'), env),
       env.MAKO_BASE_URL,
       DEFAULT_BASE_URL,
-    ),
-    model: choose(
+    ));
+  const legacyModel = normalizeModel(choose(
       expandEnv(stringField(fileConfig, 'model'), env),
       env.MAKO_MODEL,
       DEFAULT_MODEL,
-    ),
+    ));
+  const modelConnections = modelConnectionsField(fileConfig, {
+    baseUrl: legacyBaseUrl,
+    model: legacyModel,
+  });
+  const currentConnection = modelConnections.connections.find(
+    (connection) => connection.id === modelConnections.currentId,
+  );
+  const config = {
+    base_url: currentConnection.base_url,
+    model: currentConnection.model,
+    reasoning_effort_support: currentConnection.reasoning_effort_support,
+    model_connections_version: MODEL_CONNECTIONS_VERSION,
+    model_connections: modelConnections.connections,
+    current_model_connection_id: modelConnections.currentId,
     taskdir: resolvePath(
       choose(
         expandEnv(stringField(fileConfig, 'taskdir'), env),
@@ -282,11 +389,16 @@ function approvalModeForHostTools(mode, hostToolNames = []) {
 }
 
 // 唯一的 engine config 组装函数：纯 core 只接收通用字段，系统边界留在 desktop。
-function toCoreConfig(config, { taskdir, approvalMode, hostToolNames = [] } = {}) {
+function toCoreConfig(
+  config,
+  { taskdir, approvalMode, hostToolNames = [], modelSnapshot = null } = {},
+) {
   const core = {
     taskdir: taskdir || config.taskdir,
-    base_url: config.base_url,
-    model: config.model,
+    base_url: modelSnapshot?.baseUrl || config.base_url,
+    model: modelSnapshot?.model || config.model,
+    reasoning_effort_support:
+      modelSnapshot?.reasoningEffortSupport || config.reasoning_effort_support || 'unknown',
     builtin_tools: false,
     allowed_tools: [...hostToolNames],
   };
@@ -310,11 +422,18 @@ module.exports = {
   defaultConfigPath,
   readConfigFile,
   DEFAULT_MODEL,
+  LEGACY_CONNECTION_ID,
+  MODEL_CONNECTIONS_VERSION,
+  REASONING_SUPPORT,
+  currentModelConnection,
   loadConfig,
   normalizeBaseUrl,
   normalizeModel,
+  normalizeModelConnection,
+  normalizeReasoningSupport,
   hostToolsField,
   approvalModeForHostTools,
   updateModelConfig,
+  updateModelConnectionsConfig,
   toCoreConfig,
 };

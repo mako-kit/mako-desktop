@@ -19,6 +19,23 @@ function loadedConfig(root) {
       workspace: path.join(root, 'workspace'),
       base_url: 'http://127.0.0.1:1/v1',
       model: 'fake',
+      reasoning_effort_support: 'supported',
+      model_connections: [{
+        id: 'primary',
+        name: 'Primary',
+        base_url: 'http://127.0.0.1:1/v1',
+        model: 'fake',
+        credential_ref: 'connection:primary',
+        reasoning_effort_support: 'supported',
+      }, {
+        id: 'second',
+        name: 'Second',
+        base_url: 'http://127.0.0.1:2/v1',
+        model: 'other',
+        credential_ref: 'connection:second',
+        reasoning_effort_support: 'unknown',
+      }],
+      current_model_connection_id: 'primary',
       image_support: false,
       approval_mode: '',
       mcp_servers: [],
@@ -55,6 +72,9 @@ function fakeSessionFactory(opened) {
       shutdown() {
         return Promise.resolve(true);
       },
+      setRunOptions(options) {
+        this.runOptions = options;
+      },
     };
     return session;
   };
@@ -66,6 +86,17 @@ function makeManager(root) {
   const registry = new SessionRegistry({
     userDataDir: root,
     defaultTaskdir: path.join(root, 'legacy-task'),
+    defaultModelSnapshot: {
+      connectionId: 'primary',
+      connectionName: 'Primary',
+      baseUrl: 'http://127.0.0.1:1/v1',
+      model: 'fake',
+      credentialRef: 'connection:primary',
+      reasoningEffortSupport: 'supported',
+      requestedReasoningEffort: 'auto',
+      effectiveReasoningEffort: 'auto',
+      reasoningStatus: 'omitted',
+    },
   });
   const manager = new SessionManager({
     binding: {},
@@ -94,6 +125,36 @@ test('the registry seeds the legacy taskdir as the default session and persists'
   assert.equal(reloaded.get(created.id).approvalMode, 'full-access');
   assert.equal(fs.existsSync(path.join(root, 'sessions.json.tmp')), false);
   assert.throws(() => registry.setApprovalMode(created.id, 'yolo'), /invalid approval mode/);
+});
+
+test('the registry persists legacy sessions with their migrated model snapshot', () => {
+  const root = tempDir();
+  const file = path.join(root, 'sessions.json');
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1,
+    activeId: DEFAULT_SESSION_ID,
+    sessions: [{
+      id: DEFAULT_SESSION_ID,
+      name: '默认会话',
+      taskdir: '/legacy/task',
+      createdAt: new Date(0).toISOString(),
+    }],
+  }));
+  const snapshot = {
+    connectionId: 'primary',
+    connectionName: 'Primary',
+    baseUrl: 'https://api.example/v1',
+    model: 'model-a',
+    credentialRef: 'connection:primary',
+  };
+  new SessionRegistry({
+    userDataDir: root,
+    defaultTaskdir: '/legacy/task',
+    defaultModelSnapshot: snapshot,
+  });
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(stored.version, 2);
+  assert.equal(stored.sessions[0].modelSnapshot.connectionId, 'primary');
 });
 
 test('boot opens the active session with the assembled core config', () => {
@@ -178,4 +239,71 @@ test('approval mode changes rebuild the engine when idle and wait while running'
   assert.equal(active.execEnabled, true);
   assert.equal(active.execRequiresConfirmation, true);
   assert.equal(manager.list().pendingReconfigure, false);
+});
+
+test('same connection uses pending run options while endpoint changes rebuild the engine', () => {
+  const root = tempDir();
+  const { manager, opened, registry } = makeManager(root);
+  manager.boot();
+
+  const pending = manager.setModelSettings(DEFAULT_SESSION_ID, {
+    connectionId: 'primary',
+    model: 'run-model',
+    reasoningEffort: 'high',
+  });
+  assert.equal(pending.pending, true);
+  assert.deepEqual(opened[0].runOptions, {
+    model: 'run-model',
+    reasoning_effort: 'high',
+  });
+  assert.equal(registry.get(DEFAULT_SESSION_ID).modelSnapshot.model, 'fake');
+  assert.equal(registry.get(DEFAULT_SESSION_ID).pendingModelSettings.model, 'run-model');
+
+  const rebuilt = manager.setModelSettings(DEFAULT_SESSION_ID, {
+    connectionId: 'second',
+    model: 'other',
+    reasoningEffort: 'auto',
+  });
+  assert.equal(rebuilt.applied, true);
+  assert.equal(opened.length, 2);
+  assert.equal(opened[1].config.base_url, 'http://127.0.0.1:2/v1');
+  assert.equal(registry.get(DEFAULT_SESSION_ID).modelSnapshot.connectionId, 'second');
+});
+
+test('a failed connection rebuild restores the old engine without publishing the candidate', () => {
+  const root = tempDir();
+  const { manager, opened, registry, posts } = makeManager(root);
+  const create = manager.createSession;
+  manager.createSession = (options) => {
+    const session = create(options);
+    if (options.config.base_url === 'http://127.0.0.1:2/v1') {
+      session.open = () => { throw new Error('candidate failed'); };
+    }
+    return session;
+  };
+  manager.boot();
+  const result = manager.setModelSettings(DEFAULT_SESSION_ID, {
+    connectionId: 'second',
+    model: 'other',
+    reasoningEffort: 'auto',
+  });
+  assert.equal(result.ok, false);
+  assert.equal(opened.length, 2);
+  assert.equal(opened[1].config.base_url, 'http://127.0.0.1:1/v1');
+  assert.equal(registry.get(DEFAULT_SESSION_ID).modelSnapshot.connectionId, 'primary');
+  for (const post of posts.filter((message) => message.type === 'sessions')) {
+    assert.equal(post.sessions[0].modelSnapshot.connectionId, 'primary');
+  }
+});
+
+test('sessions created after changing current inherit the new default connection', () => {
+  const root = tempDir();
+  const { manager, registry } = makeManager(root);
+  manager.boot();
+  const loaded = loadedConfig(root);
+  loaded.config.current_model_connection_id = 'second';
+  manager.updateLoaded(loaded);
+  const result = manager.create('new default');
+  assert.equal(result.ok, true);
+  assert.equal(registry.get(result.id).modelSnapshot.connectionId, 'second');
 });

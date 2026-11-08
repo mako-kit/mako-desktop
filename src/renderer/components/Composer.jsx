@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import AttachmentTray from './AttachmentTray.jsx';
 
 const actionLabels = {
@@ -50,6 +51,11 @@ export default function Composer({
   imageSupport = false,
   onAttach = () => {},
   onRemoveAttachment = () => {},
+  modelSnapshot = null,
+  pendingModelSettings = null,
+  connections = [],
+  onModelSettings = () => {},
+  modelSettingsPending = false,
 }) {
   function handleKeyDown(event) {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
@@ -76,6 +82,32 @@ export default function Composer({
   }
 
   const actionLabel = actionLabels[actionMode];
+  const selectedConnectionId = modelSnapshot?.connectionId || '';
+  const selectedModel = pendingModelSettings?.model || modelSnapshot?.model || '';
+  const selectedEffort =
+    pendingModelSettings?.reasoningEffort || modelSnapshot?.requestedReasoningEffort || 'auto';
+  const selectedConnection = connections.find((item) => item.id === selectedConnectionId);
+  const reasoningSupported = selectedConnection?.reasoningEffortSupport === 'supported';
+  const [modelDraft, setModelDraft] = useState(selectedModel);
+
+  useEffect(() => {
+    setModelDraft(selectedModel);
+  }, [selectedConnectionId, selectedModel]);
+
+  function applyModelDraft() {
+    const model = modelDraft.trim();
+    if (!model || !selectedConnectionId) {
+      setModelDraft(selectedModel);
+      return;
+    }
+    if (model !== selectedModel) {
+      onModelSettings({
+        connectionId: selectedConnectionId,
+        model,
+        reasoningEffort: selectedEffort,
+      });
+    }
+  }
 
   return (
     <form
@@ -98,19 +130,89 @@ export default function Composer({
         ref={inputRef}
       />
       <div className="composer-toolbar">
-        <button
-          id="attach-button"
-          className="icon-button attach-button"
-          type="button"
-          aria-label={imageSupport ? '添加图片' : '添加图片（需在配置中开启 image_support）'}
-          title={imageSupport ? '添加图片' : '添加图片（需在 ~/.mako/mako.config.json 开启 image_support）'}
-          disabled={!imageSupport || !canSubmit}
-          onClick={onAttach}
-        >
-          <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-        </button>
+        <div className="composer-left-tools">
+          <button
+            id="attach-button"
+            className="icon-button attach-button"
+            type="button"
+            aria-label={imageSupport ? '添加图片' : '添加图片（需在配置中开启 image_support）'}
+            title={imageSupport ? '添加图片' : '添加图片（需在 ~/.mako/mako.config.json 开启 image_support）'}
+            disabled={!imageSupport || !canSubmit}
+            onClick={onAttach}
+          >
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <div className="composer-model-control">
+            <select
+              className="composer-model-select"
+              aria-label="模型连接"
+              disabled={!canSubmit || modelSettingsPending || connections.length === 0}
+              value={selectedConnectionId}
+              title={selectedConnection ? `${selectedConnection.name} · ${selectedModel}` : selectedModel}
+              onChange={(event) => {
+                const connection = connections.find((item) => item.id === event.target.value);
+                if (!connection) return;
+                onModelSettings({
+                  connectionId: connection.id,
+                  model: connection.model,
+                  reasoningEffort:
+                    selectedEffort !== 'auto' && connection.reasoningEffortSupport !== 'supported'
+                      ? 'auto'
+                      : selectedEffort,
+                });
+              }}
+            >
+              {connections.map((connection) => (
+                <option value={connection.id} key={connection.id}>
+                  {connection.name}
+                </option>
+              ))}
+            </select>
+            <input
+              className="composer-model-input"
+              aria-label="模型"
+              list="composer-model-options"
+              value={modelDraft}
+              disabled={!canSubmit || modelSettingsPending || !selectedConnectionId}
+              spellCheck={false}
+              onChange={(event) => setModelDraft(event.target.value)}
+              onBlur={applyModelDraft}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  applyModelDraft();
+                  event.currentTarget.blur();
+                } else if (event.key === 'Escape') {
+                  setModelDraft(selectedModel);
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+            <datalist id="composer-model-options">
+              {[...new Set(connections.map((connection) => connection.model))].map((model) => (
+                <option value={model} key={model} />
+              ))}
+            </datalist>
+          </div>
+          <select
+            className="composer-reasoning-select"
+            aria-label="推理强度"
+            disabled={!canSubmit || modelSettingsPending || !modelSnapshot}
+            value={selectedEffort}
+            onChange={(event) => onModelSettings({
+              connectionId: selectedConnectionId,
+              model: selectedModel,
+              reasoningEffort: event.target.value,
+            })}
+          >
+            <option value="auto">自动</option>
+            <option value="low" disabled={!reasoningSupported}>低</option>
+            <option value="medium" disabled={!reasoningSupported}>中</option>
+            <option value="high" disabled={!reasoningSupported}>高</option>
+          </select>
+        </div>
         {running ? (
           <div className="composer-running-actions">
             <button

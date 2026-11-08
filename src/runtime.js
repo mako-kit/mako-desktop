@@ -3,9 +3,16 @@
 const {
   describeModelAccess,
   saveModelAccess,
-  testModelAccess: runModelConnectionTest,
 } = require('./model-access');
 const { setCapabilityEnabled } = require('./capabilities');
+const { fetchModelCatalog } = require('./model-catalog');
+const {
+  deleteModelConnection,
+  listModelConnections,
+  modelSnapshotForConnection,
+  saveModelConnection,
+  setCurrentModelConnection,
+} = require('./model-connections');
 const { redact, truncate } = require('./redaction');
 
 const RUNTIME_STATES = Object.freeze({
@@ -30,25 +37,6 @@ const RUNTIME_FAILURE_REASONS = new Set([
 
 function hasOwn(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
-}
-
-// core 当前从调用进程读取 MAKO_API_KEY。只在同步 engine_create 窗口内注入，并保证恢复原值。
-function withApiKeyEnv(apiKey, createEngine, env = process.env) {
-  if (typeof apiKey !== 'string' || apiKey.trim() === '') {
-    throw new Error('缺少模型凭证，无法创建 engine');
-  }
-  const previousExists = hasOwn(env, 'MAKO_API_KEY');
-  const previous = env.MAKO_API_KEY;
-  try {
-    env.MAKO_API_KEY = apiKey;
-    return createEngine();
-  } finally {
-    if (previousExists) {
-      env.MAKO_API_KEY = previous;
-    } else {
-      delete env.MAKO_API_KEY;
-    }
-  }
 }
 
 function cleanMessage(value, secrets = []) {
@@ -76,6 +64,12 @@ function redactValue(value, secrets, seen = new WeakSet()) {
   return output;
 }
 
+function publicMutationResult(result) {
+  if (!result || typeof result !== 'object') return result;
+  const { loaded: _loaded, ...view } = result;
+  return view;
+}
+
 class RuntimeController {
   constructor({
     userDataDir,
@@ -88,6 +82,7 @@ class RuntimeController {
     resolveCoreLibrary,
     emit = () => {},
     runtimeSearch = () => ({ resourcesPath: null }),
+    fetchImpl = globalThis.fetch,
   }) {
     if (!userDataDir) {
       throw new Error('RuntimeController requires userDataDir');
@@ -116,6 +111,7 @@ class RuntimeController {
     this.resolveCoreLibrary = resolveCoreLibrary;
     this.emit = emit;
     this.runtimeSearch = runtimeSearch;
+    this.fetchImpl = fetchImpl;
 
     this.runtimeState = null;
     this.runtimeStale = false;
@@ -127,6 +123,25 @@ class RuntimeController {
     this.recentGoals = new Map();
     this.diagnostics = [];
     this.pendingAccept = null;
+  }
+
+  currentConnection() {
+    if (!this.loadedConfig) return null;
+    return this.loadedConfig.config.model_connections.find(
+      (connection) => connection.id === this.loadedConfig.config.current_model_connection_id,
+    ) || null;
+  }
+
+  resolveCredential(snapshot = null) {
+    const ref = snapshot?.credentialRef || this.currentConnection()?.credential_ref;
+    return this.credentials.resolve(ref);
+  }
+
+  credentialIssue(credential) {
+    if (credential.source === 'secure-store-unavailable') return '系统安全凭证存储不可用；请设置 MAKO_API_KEY';
+    if (credential.source === 'legacy-plaintext-detected') return '发现旧明文凭证，但安全迁移尚未完成';
+    if (credential.source === 'unreadable') return '安全凭证无法读取，请重新保存';
+    return '未找到可用的模型凭证，请配置模型连接';
   }
 
   boot() {
@@ -149,16 +164,13 @@ class RuntimeController {
       return this.state();
     }
 
-    const credential = this.credentials.resolve();
+    const credential = this.resolveCredential();
     if (!credential.key) {
       this.runtimeState = RUNTIME_STATES.NEEDS_CREDENTIAL;
       this.runtimeStale = false;
       this.startupIssue = {
         kind: RUNTIME_STATES.NEEDS_CREDENTIAL,
-        message:
-          credential.source === 'unreadable'
-            ? '授权文件无法读取，请重新保存模型凭证'
-            : '未找到可用的模型凭证，请配置模型接入',
+        message: this.credentialIssue(credential),
       };
       this.publishState();
       return this.state();
@@ -190,13 +202,14 @@ class RuntimeController {
     const registry = new this.SessionRegistry({
       userDataDir: this.userDataDir,
       defaultTaskdir: this.loadedConfig.config.taskdir,
+      defaultModelSnapshot: modelSnapshotForConnection(this.currentConnection()),
     });
     const manager = new this.SessionManager({
       binding: this.binding,
       loaded: this.loadedConfig,
       registry,
       post: (message) => this.publish(message),
-      engineCreate: (configJson) => this.engineCreate(configJson),
+      engineCreate: (configJson, snapshot) => this.engineCreate(configJson, snapshot),
       onRunAccepted: (info) => this.acceptRun(info),
     });
     this.manager = manager;
@@ -207,15 +220,15 @@ class RuntimeController {
     return manager;
   }
 
-  engineCreate(configJson) {
+  engineCreate(configJson, snapshot = null) {
     if (!this.binding) {
       throw new Error('运行时尚未创建');
     }
-    const credential = this.credentials.resolve();
+    const credential = this.resolveCredential(snapshot);
     if (!credential.key) {
       throw new Error('未找到可用的模型凭证');
     }
-    return withApiKeyEnv(credential.key, () => this.binding.engineCreate(configJson));
+    return this.binding.engineCreateWithApiKey(configJson, credential.key);
   }
 
   acceptRun({ sessionId, text, hadImages }) {
@@ -275,8 +288,18 @@ class RuntimeController {
 
   secrets() {
     try {
-      const key = this.credentials.resolve().key;
-      return key ? [key] : [];
+      const refs = new Set();
+      const current = this.currentConnection();
+      if (current) refs.add(current.credential_ref);
+      for (const session of this.manager?.registry?.list?.() || []) {
+        if (session.modelSnapshot?.credentialRef) refs.add(session.modelSnapshot.credentialRef);
+      }
+      const keys = [];
+      for (const ref of refs) {
+        const key = this.credentials.resolve(ref).key;
+        if (key && !keys.includes(key)) keys.push(key);
+      }
+      return keys;
     } catch (_err) {
       return [];
     }
@@ -390,6 +413,23 @@ class RuntimeController {
     }
 
     if (this.runtimeStale && !this.busy()) {
+      const active = this.manager?.registry?.get?.(this.manager.activeId);
+      const credential = this.resolveCredential(active?.modelSnapshot || null);
+      if (!credential.key) {
+        this.discardManager();
+        this.runtimeState = RUNTIME_STATES.NEEDS_CREDENTIAL;
+        this.runtimeStale = false;
+        this.startupIssue = {
+          kind: RUNTIME_STATES.NEEDS_CREDENTIAL,
+          message: this.credentialIssue(credential),
+        };
+        this.publishState();
+        return {
+          ok: false,
+          action: RUNTIME_STATES.NEEDS_CREDENTIAL,
+          message: this.startupIssue.message,
+        };
+      }
       const applied = this.applyReconfigure();
       if (!applied.ok) {
         return applied;
@@ -397,15 +437,12 @@ class RuntimeController {
     }
 
     if (!this.manager) {
-      const credential = this.credentials.resolve();
+      const credential = this.resolveCredential();
       if (!credential.key) {
         this.runtimeState = RUNTIME_STATES.NEEDS_CREDENTIAL;
         this.startupIssue = {
           kind: RUNTIME_STATES.NEEDS_CREDENTIAL,
-          message:
-            credential.source === 'unreadable'
-              ? '授权文件无法读取，请重新保存模型凭证'
-              : '未找到可用的模型凭证，请配置模型接入',
+          message: this.credentialIssue(credential),
         };
         this.publishState();
         return {
@@ -469,10 +506,123 @@ class RuntimeController {
     return describeModelAccess({
       loaded: this.loadedConfig,
       configPath: this.loadedConfig?.configPath || this.configPath,
-      authPath: this.credentials.authPath,
+      authPath: this.credentials.storePath,
       credentials: this.credentials,
       configError: this.configError,
     });
+  }
+
+  reloadConfig() {
+    return this.loadConfig({
+      userDataDir: this.userDataDir,
+      configPath: this.configPath,
+    });
+  }
+
+  getModelConnections() {
+    if (!this.loadedConfig) return { ok: false, message: '配置文件不可读，请先修复' };
+    return listModelConnections(this.loadedConfig, this.credentials);
+  }
+
+  saveModelConnection(payload = {}) {
+    if (!this.loadedConfig) return { ok: false, message: '配置文件不可读，请先修复' };
+    const result = saveModelConnection({
+      loaded: this.loadedConfig,
+      configPath: this.loadedConfig.configPath || this.configPath,
+      payload,
+      credentials: this.credentials,
+      reload: () => this.reloadConfig(),
+    });
+    if (result.ok && result.loaded) {
+      this.loadedConfig = result.loaded;
+      this.manager?.updateLoaded(this.loadedConfig);
+      if (result.savedKey) this.markCredentialChanged(result.connection?.id);
+      this.publishSessions();
+      this.publishState();
+    }
+    return publicMutationResult(result);
+  }
+
+  deleteModelConnection(id) {
+    if (!this.loadedConfig) return { ok: false, message: '配置文件不可读，请先修复' };
+    const result = deleteModelConnection({
+      loaded: this.loadedConfig,
+      configPath: this.loadedConfig.configPath || this.configPath,
+      id,
+      usageCount: this.manager?.connectionUsage(id) || 0,
+      credentials: this.credentials,
+      reload: () => this.reloadConfig(),
+    });
+    if (result.ok && result.loaded) {
+      this.loadedConfig = result.loaded;
+      this.manager?.updateLoaded(this.loadedConfig);
+      this.publishSessions();
+    }
+    return publicMutationResult(result);
+  }
+
+  setCurrentModelConnection(id) {
+    if (!this.loadedConfig) return { ok: false, message: '配置文件不可读，请先修复' };
+    const result = setCurrentModelConnection({
+      loaded: this.loadedConfig,
+      configPath: this.loadedConfig.configPath || this.configPath,
+      id,
+      reload: () => this.reloadConfig(),
+    });
+    if (result.ok) {
+      this.loadedConfig = result.loaded;
+      this.manager?.updateLoaded(this.loadedConfig);
+      this.publishSessions();
+    }
+    return publicMutationResult(result);
+  }
+
+  deleteModelCredential(id) {
+    const connection = this.loadedConfig?.config.model_connections.find((item) => item.id === id);
+    if (!connection) return { ok: false, message: '未知模型连接' };
+    const result = this.credentials.remove(connection.credential_ref);
+    if (result.ok && result.deleted) this.markCredentialChanged(id);
+    return result;
+  }
+
+  markCredentialChanged(connectionId) {
+    const active = this.manager?.registry?.get?.(this.manager.activeId);
+    if (active?.modelSnapshot?.connectionId !== connectionId) return;
+    this.runtimeStale = true;
+    this.publishState();
+  }
+
+  async fetchModels(payload = {}) {
+    if (!this.loadedConfig) return { ok: false, message: '配置文件不可读，请先修复' };
+    const connection = payload.id
+      ? this.loadedConfig.config.model_connections.find((item) => item.id === payload.id)
+      : null;
+    const status = connection ? this.credentials.describe(connection.credential_ref) : null;
+    const explicit = status?.source === 'env'
+      ? ''
+      : typeof payload.replacementKey === 'string'
+        ? payload.replacementKey.trim()
+        : '';
+    const resolved = explicit
+      ? { key: explicit }
+      : connection
+        ? this.credentials.resolve(connection.credential_ref)
+        : { key: null };
+    return fetchModelCatalog({
+      baseUrl: payload.baseUrl || connection?.base_url,
+      apiKey: resolved.key,
+      fetchImpl: this.fetchImpl,
+    });
+  }
+
+  setSessionModelSettings(payload = {}) {
+    if (!this.manager) return { ok: false, message: '引擎不可用' };
+    const result = this.manager.setModelSettings(payload.sessionId, payload);
+    if (result.ok && result.applied) {
+      this.runtimeStale = false;
+      this.publishState();
+    }
+    return result;
   }
 
   testModelAccess(payload = {}) {
@@ -485,11 +635,11 @@ class RuntimeController {
         durationMs: 0,
       };
     }
-    return runModelConnectionTest({
-      credentials: this.credentials,
+    const connection = this.currentConnection();
+    return this.fetchModels({
+      id: connection?.id,
       baseUrl: payload.baseUrl,
-      model: payload.model,
-      key: payload.key,
+      replacementKey: payload.key,
     });
   }
 
@@ -527,7 +677,7 @@ class RuntimeController {
         (this.runtimeState === RUNTIME_STATES.NEEDS_CREDENTIAL ||
           this.runtimeState === RUNTIME_STATES.RUNTIME_FATAL)
       ) {
-        const credential = this.credentials.resolve();
+        const credential = this.resolveCredential();
         if (credential.key) {
           this.startupIssue = {
             kind: this.runtimeState,
@@ -545,7 +695,7 @@ class RuntimeController {
       return this.loadedConfig?.configPath || this.configPath;
     }
     if (target === 'auth') {
-      return this.credentials.authPath;
+      return this.credentials.storePath;
     }
     return null;
   }
@@ -583,15 +733,12 @@ class RuntimeController {
       };
     }
 
-    const credential = this.credentials.resolve();
+    const credential = this.resolveCredential();
     if (!credential.key) {
       this.runtimeState = RUNTIME_STATES.NEEDS_CREDENTIAL;
       this.startupIssue = {
         kind: RUNTIME_STATES.NEEDS_CREDENTIAL,
-        message:
-          credential.source === 'unreadable'
-            ? '授权文件无法读取，请重新保存模型凭证'
-            : '未找到可用的模型凭证，请配置模型接入',
+        message: this.credentialIssue(credential),
       };
       this.publishState();
       return {
@@ -763,5 +910,4 @@ class RuntimeController {
 module.exports = {
   RUNTIME_STATES,
   RuntimeController,
-  withApiKeyEnv,
 };

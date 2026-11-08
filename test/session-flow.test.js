@@ -61,6 +61,47 @@ test('engine creation registers the complete host manifest before status and sub
   assert.ok(order.indexOf('register') < order.indexOf('submit'));
 });
 
+test('new turns freeze model and reasoning options while resume remains optionless', async () => {
+  const engine = { status: CODES.STATUS_IDLE };
+  const received = [];
+  let delivered = false;
+  const binding = {
+    engineCreate: () => engine,
+    taskStatus: () => engine.status,
+    submitInputWithOptions(_engine, goal, images, options) {
+      received.push({ goal, images, options });
+      engine.status = CODES.STATUS_DONE;
+      return {};
+    },
+    pollEvent() {
+      if (!delivered) {
+        delivered = true;
+        return { code: CODES.POLL_OK, bytes: envelope('done', { answer: 'ok', turns: 1 }) };
+      }
+      return { code: CODES.POLL_CLOSED, bytes: Buffer.alloc(0) };
+    },
+    nextRun: () => null,
+    queueSnapshot: () => [],
+    runDestroy() {},
+    engineDestroy() {},
+  };
+  const session = new Session({
+    binding,
+    configJson: '{}',
+    runOptions: { model: 'first', reasoning_effort: 'low' },
+    pollIntervalMs: 1,
+  });
+  session.open();
+  const turn = session.startTurn('hello');
+  session.setRunOptions({ model: 'later', reasoning_effort: 'high' });
+  await turn;
+  assert.deepEqual(received, [{
+    goal: 'hello',
+    images: [],
+    options: { model: 'first', reasoning_effort: 'low' },
+  }]);
+});
+
 test('each drive tick yields to host polling after at most 32 events', async () => {
   const engine = { status: CODES.STATUS_IDLE };
   let eventPolls = 0;

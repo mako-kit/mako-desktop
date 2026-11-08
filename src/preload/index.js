@@ -22,10 +22,17 @@ contextBridge.exposeInMainWorld(
     saveModelAccess: (payload) => ipcRenderer.invoke('mako:model-access-save', payload),
     retryModelAccess: () => ipcRenderer.invoke('mako:model-access-retry'),
     revealModelAccess: (target) => ipcRenderer.invoke('mako:model-access-reveal', target),
+    listModelConnections: () => ipcRenderer.invoke('mako:model-connections-list'),
+    saveModelConnection: (payload) => ipcRenderer.invoke('mako:model-connections-save', payload),
+    deleteModelConnection: (id) => ipcRenderer.invoke('mako:model-connections-delete', id),
+    setCurrentModelConnection: (id) => ipcRenderer.invoke('mako:model-connections-set-current', id),
+    deleteModelCredential: (id) => ipcRenderer.invoke('mako:model-connections-delete-credential', id),
+    fetchModels: (payload) => ipcRenderer.invoke('mako:model-connections-fetch-models', payload),
     listSessions: () => ipcRenderer.invoke('mako:sessions-list'),
     createSession: (name) => ipcRenderer.invoke('mako:sessions-create', name),
     activateSession: (id) => ipcRenderer.invoke('mako:sessions-activate', id),
     setApprovalMode: (id, mode) => ipcRenderer.invoke('mako:sessions-approval', id, mode),
+    setSessionModelSettings: (payload) => ipcRenderer.invoke('mako:sessions-model-settings', payload),
     setWindowTheme: (theme) => ipcRenderer.send('mako:window-theme', theme),
     onMessage: (callback) => {
       ipcRenderer.on('mako:message', (_event, message) => callback(message));

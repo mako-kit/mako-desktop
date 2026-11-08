@@ -55,5 +55,6 @@ export function useSessions({ onNotice }) {
     create: (name) => call(() => window.mako.createSession(name)),
     activate: (id) => call(() => window.mako.activateSession(id)),
     setApprovalMode: (id, mode) => call(() => window.mako.setApprovalMode(id, mode)),
+    setModelSettings: (payload) => call(() => window.mako.setSessionModelSettings(payload)),
   };
 }

@@ -78,6 +78,11 @@ export default function SessionPanel({ sessions, busy, onCreate, onActivate }) {
                 onClick={() => (session.active ? popover.setOpen(false) : activate(session.id))}
               >
                 <span className="session-name">{session.name}</span>
+                {session.modelSnapshot ? (
+                  <span className="session-model">
+                    {session.modelSnapshot.connectionName} · {session.modelSnapshot.model}
+                  </span>
+                ) : null}
                 <span className="session-meta">
                   {session.active ? taskStatusLabel(session.status) || '当前' : formatCreatedAt(session.createdAt)}
                 </span>

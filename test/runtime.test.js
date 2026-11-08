@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { loadConfig } = require('../src/config');
-const { RuntimeController, RUNTIME_STATES, withApiKeyEnv } = require('../src/runtime');
+const { RuntimeController, RUNTIME_STATES } = require('../src/runtime');
 const { Session } = require('../src/session');
 const { CODES } = require('../src/binding');
 
@@ -90,8 +90,8 @@ function makeHarness({
   const runtimeSearch = { resourcesPath: null };
 
   const binding = {
-    engineCreate(configJson) {
-      engineKeys.push(process.env.MAKO_API_KEY);
+    engineCreateWithApiKey(configJson, apiKey) {
+      engineKeys.push(apiKey);
       return { configJson };
     },
   };
@@ -229,33 +229,6 @@ function makeHarness({
   };
 }
 
-test('withApiKeyEnv restores the previous environment on success and failure', () => {
-  const env = {};
-  env.MAKO_API_KEY = 'before';
-  assert.equal(
-    withApiKeyEnv('during', () => {
-      assert.equal(env.MAKO_API_KEY, 'during');
-      return 'ok';
-    }, env),
-    'ok',
-  );
-  assert.equal(env.MAKO_API_KEY, 'before');
-  assert.throws(
-    () =>
-      withApiKeyEnv('during', () => {
-        throw new Error('engine failed');
-      }, env),
-    /engine failed/,
-  );
-  assert.equal(env.MAKO_API_KEY, 'before');
-
-  delete env.MAKO_API_KEY;
-  withApiKeyEnv('during', () => {
-    assert.equal(env.MAKO_API_KEY, 'during');
-  }, env);
-  assert.equal(Object.hasOwn(env, 'MAKO_API_KEY'), false);
-});
-
 test('boot with no credential stays operable and never creates an engine', () => {
   const harness = makeHarness({ key: null });
   try {
@@ -265,6 +238,24 @@ test('boot with no credential stays operable and never creates an engine', () =>
     assert.equal(harness.managerInstances.length, 0);
     assert.equal(harness.engineKeys.length, 0);
     assert.match(state.startupIssue.message, /未找到可用的模型凭证/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('connection mutation IPC results do not expose the loaded desktop config', () => {
+  const harness = makeHarness();
+  try {
+    harness.controller.boot();
+    const result = harness.controller.saveModelConnection({
+      name: 'Second',
+      baseUrl: 'https://second.example/v1',
+      model: 'model-2',
+      replacementKey: 'replacement-secret',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(Object.hasOwn(result, 'loaded'), false);
+    assert.equal(Object.hasOwn(result.connection, 'apiKey'), false);
   } finally {
     harness.cleanup();
   }
@@ -438,7 +429,7 @@ test('an accepted event is the only thing that advances the recent goal', async 
   });
   session.open();
   await session.startTurn('accepted goal');
-  assert.deepEqual(accepted, [{ text: 'accepted goal', hadImages: false }]);
+  assert.deepEqual(accepted, [{ text: 'accepted goal', hadImages: false, options: {} }]);
 });
 
 test('a config-fatal boot exposes paths but refuses to overwrite the broken file', () => {

@@ -112,10 +112,17 @@ const PRELOAD_INVOKE_CHANNELS = [
   'mako:model-access-save',
   'mako:model-access-retry',
   'mako:model-access-reveal',
+  'mako:model-connections-list',
+  'mako:model-connections-save',
+  'mako:model-connections-delete',
+  'mako:model-connections-set-current',
+  'mako:model-connections-delete-credential',
+  'mako:model-connections-fetch-models',
   'mako:sessions-list',
   'mako:sessions-create',
   'mako:sessions-activate',
   'mako:sessions-approval',
+  'mako:sessions-model-settings',
 ];
 
 test('preload keeps the window.mako contract: invoke methods plus one push channel', () => {
@@ -175,17 +182,25 @@ test('the model access panel keeps the typed key ephemeral', () => {
   ]) {
     assert.equal(panel.includes(forbidden), false, forbidden);
   }
-  assert.match(panel, /type=\{showKey \? 'text' : 'password'\}/);
-  assert.match(panel, /disabled=\{editingDisabled \|\| envPreferred\}/);
-  assert.match(panel, /setKey\(''\)/);
-  assert.match(panel, /data-model-reveal="config"/);
-  assert.match(panel, /data-model-reveal="auth"/);
-  assert.match(panel, /data-model-test=/);
-  assert.match(panel, /data-model-save=/);
-  assert.match(panel, /readOnly/);
+  assert.match(panel, /type="password"/);
+  assert.match(panel, /autoComplete="off"/);
+  assert.match(panel, /replacementKey: ''/);
+  assert.match(panel, /source === 'env' \|\| !secureAvailable/);
+  assert.match(panel, /form\.replacementKey\.trim\(\)/);
+  assert.equal(panel.includes('showKey'), false);
+  assert.equal(panel.includes('reveal'), false);
   assert.equal(panel.includes('MAKO_API_KEY'), false);
   assert.equal(panel.includes('api_key'), false);
   assert.equal(panel.includes('process.env'), false);
+});
+
+test('the composer supports a session-only manual model without exposing credentials', () => {
+  const composer = read('src', 'renderer', 'components', 'Composer.jsx');
+  assert.match(composer, /className="composer-model-input"/);
+  assert.match(composer, /list="composer-model-options"/);
+  assert.match(composer, /model !== selectedModel/);
+  assert.match(composer, /reasoningEffort: selectedEffort/);
+  assert.equal(composer.includes('credentialRef'), false);
 });
 
 test('startup failures stay inside the shared chat column and keep errors structured', () => {

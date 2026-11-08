@@ -5,17 +5,32 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createCredentials, maskKey } = require('../src/credentials');
-const { writeJsonAtomic } = require('../src/json-file');
+const { createCredentials } = require('../src/credentials');
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-credentials-'));
-  const authPath = path.join(root, '.mako', 'auth.json');
+  const authPath = path.join(root, 'auth.json');
+  const storePath = path.join(root, 'credentials.enc.json');
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    encryptString: (value) => Buffer.from('encrypted:' + value, 'utf8'),
+    decryptString: (buffer) => buffer.toString('utf8').replace(/^encrypted:/, ''),
+  };
   return {
     root,
     authPath,
-    credentials(env = {}) {
-      return createCredentials({ authPath, env });
+    storePath,
+    safeStorage,
+    credentials(options = {}) {
+      return createCredentials({
+        authPath,
+        storePath,
+        safeStorage,
+        env: {},
+        platform: 'darwin',
+        ...options,
+      });
     },
     cleanup() {
       fs.rmSync(root, { recursive: true, force: true });
@@ -23,113 +38,98 @@ function fixture() {
   };
 }
 
-test('environment wins and prevents reading a broken auth file', () => {
-  const f = fixture();
+test('environment wins without reading a broken encrypted store', () => {
+  const item = fixture();
+  fs.writeFileSync(item.storePath, '{broken');
   try {
-    fs.mkdirSync(path.dirname(f.authPath), { recursive: true });
-    fs.writeFileSync(f.authPath, '{broken');
-    const credentials = f.credentials({ MAKO_API_KEY: '  sk-env-secret-key  ' });
-    assert.deepEqual(credentials.resolve(), { key: 'sk-env-secret-key', source: 'env' });
-    const described = credentials.describe();
-    assert.equal(described.source, 'env');
-    assert.equal(described.envPreferred, true);
-    assert.equal(described.label, '来自环境变量 MAKO_API_KEY');
-    assert.equal(described.masked, null);
+    const credentials = item.credentials({ env: { MAKO_API_KEY: 'env-secret' } });
+    assert.deepEqual(credentials.resolve(), { key: 'env-secret', source: 'env' });
+    assert.equal(credentials.describe().envPreferred, true);
   } finally {
-    f.cleanup();
+    item.cleanup();
   }
 });
 
-test('valid auth is used and only a masked suffix is exposed', () => {
-  const f = fixture();
+test('safeStorage ciphertext is persisted without plaintext and can be replaced', () => {
+  const item = fixture();
   try {
-    fs.mkdirSync(path.dirname(f.authPath), { recursive: true });
-    fs.writeFileSync(
-      f.authPath,
-      JSON.stringify({ api_key: 'sk-auth-secret-8rlo' }),
-      { mode: 0o600 },
-    );
-    const credentials = f.credentials({});
-    assert.deepEqual(credentials.resolve(), { key: 'sk-auth-secret-8rlo', source: 'auth' });
-    const described = credentials.describe();
-    assert.equal(described.source, 'auth');
-    assert.equal(described.label, '已保存 · sk-***8rlo');
-    assert.equal(described.masked, 'sk-***8rlo');
-    assert.equal(JSON.stringify(described).includes('sk-auth-secret-8rlo'), false);
+    const credentials = item.credentials();
+    assert.deepEqual(credentials.save('first-secret'), { ok: true, saved: true });
+    assert.deepEqual(credentials.resolve(), { key: 'first-secret', source: 'secure-store' });
+    let raw = fs.readFileSync(item.storePath, 'utf8');
+    assert.equal(raw.includes('first-secret'), false);
+    assert.equal(fs.statSync(item.storePath).mode & 0o777, 0o600);
+
+    assert.deepEqual(credentials.save('second-secret'), { ok: true, saved: true });
+    assert.deepEqual(credentials.resolve(), { key: 'second-secret', source: 'secure-store' });
+    raw = fs.readFileSync(item.storePath, 'utf8');
+    assert.equal(raw.includes('second-secret'), false);
+    assert.equal(credentials.describe().masked, null);
   } finally {
-    f.cleanup();
+    item.cleanup();
   }
 });
 
-test('missing, malformed and empty auth files map to missing or unreadable', () => {
-  const f = fixture();
-  try {
-    assert.deepEqual(f.credentials({}).resolve(), { key: null, source: 'missing' });
-    assert.equal(f.credentials({}).describe().label, '未配置');
-
-    fs.mkdirSync(path.dirname(f.authPath), { recursive: true });
-    for (const content of ['{bad', '{}', '{"api_key":""}', '{"api_key":42}', '[]']) {
-      fs.writeFileSync(f.authPath, content);
-      assert.deepEqual(f.credentials({}).resolve(), { key: null, source: 'unreadable' });
-      assert.equal(f.credentials({}).describe().label, '授权文件无法读取，请重新保存');
+test('Linux basic_text and unknown backends fail closed', () => {
+  for (const backend of ['basic_text', 'unknown']) {
+    const item = fixture();
+    try {
+      const credentials = item.credentials({
+        platform: 'linux',
+        safeStorage: {
+          ...item.safeStorage,
+          getSelectedStorageBackend: () => backend,
+        },
+      });
+      assert.equal(credentials.backend().available, false);
+      assert.equal(credentials.resolve().source, 'secure-store-unavailable');
+      assert.equal(credentials.save('must-not-persist').ok, false);
+      assert.equal(fs.existsSync(item.storePath), false);
+    } finally {
+      item.cleanup();
     }
-  } finally {
-    f.cleanup();
   }
 });
 
-test('save creates auth with 0600 permissions and can overwrite a broken file', () => {
-  const f = fixture();
+test('legacy plaintext auth migrates once into ciphertext and is removed', () => {
+  const item = fixture();
+  fs.writeFileSync(item.authPath, JSON.stringify({ api_key: 'legacy-secret' }));
   try {
-    fs.mkdirSync(path.dirname(f.authPath), { recursive: true });
-    fs.writeFileSync(f.authPath, '{broken');
-    const credentials = f.credentials({});
-    const result = credentials.save('  sk-saved-1234  ');
-    assert.deepEqual(result, { ok: true, saved: true });
-    const parsed = JSON.parse(fs.readFileSync(f.authPath, 'utf8'));
-    assert.deepEqual(parsed, { api_key: 'sk-saved-1234' });
-    assert.equal(fs.statSync(f.authPath).mode & 0o777, 0o600);
-    assert.deepEqual(credentials.resolve(), { key: 'sk-saved-1234', source: 'auth' });
-    const leftovers = fs.readdirSync(path.dirname(f.authPath)).filter((name) => name.includes('.tmp'));
-    assert.deepEqual(leftovers, []);
+    const credentials = item.credentials();
+    assert.deepEqual(credentials.resolve(), { key: 'legacy-secret', source: 'secure-store' });
+    assert.equal(fs.existsSync(item.authPath), false);
+    assert.equal(fs.readFileSync(item.storePath, 'utf8').includes('legacy-secret'), false);
   } finally {
-    f.cleanup();
+    item.cleanup();
   }
 });
 
-test('save never writes auth when an environment key is preferred', () => {
-  const f = fixture();
+test('legacy plaintext is never consumed when secure storage is unavailable', () => {
+  const item = fixture();
+  fs.writeFileSync(item.authPath, JSON.stringify({ api_key: 'legacy-secret' }));
   try {
-    const credentials = f.credentials({ MAKO_API_KEY: 'sk-env-key' });
-    assert.deepEqual(credentials.save('sk-new-key'), {
-      ok: true,
-      saved: false,
-      skipped: 'env-preferred',
+    const credentials = item.credentials({
+      safeStorage: { isEncryptionAvailable: () => false },
     });
-    assert.equal(fs.existsSync(f.authPath), false);
+    assert.deepEqual(credentials.resolve(), { key: null, source: 'legacy-plaintext-detected' });
+    assert.equal(fs.existsSync(item.authPath), true);
   } finally {
-    f.cleanup();
+    item.cleanup();
   }
 });
 
-test('maskKey never echoes a complete key', () => {
-  assert.equal(maskKey(''), null);
-  assert.equal(maskKey('short'), '***');
-  assert.equal(maskKey('sk-1234567890'), 'sk-***7890');
-});
-
-test('atomic write failure preserves the old file and cleans the temp file', () => {
-  const f = fixture();
+test('stored credentials are isolated by credential reference and removable', () => {
+  const item = fixture();
   try {
-    fs.mkdirSync(path.dirname(f.authPath), { recursive: true });
-    fs.writeFileSync(f.authPath, '{"api_key":"old"}', { mode: 0o600 });
-    const circular = {};
-    circular.self = circular;
-    assert.throws(() => writeJsonAtomic(f.authPath, circular, { mode: 0o600, fsync: true }));
-    assert.equal(fs.readFileSync(f.authPath, 'utf8'), '{"api_key":"old"}');
-    const leftovers = fs.readdirSync(path.dirname(f.authPath)).filter((name) => name.includes('.tmp'));
-    assert.deepEqual(leftovers, []);
+    const credentials = item.credentials();
+    credentials.save('key-a', 'connection:a');
+    credentials.save('key-b', 'connection:b');
+    assert.equal(credentials.resolve('connection:a').key, 'key-a');
+    assert.equal(credentials.resolve('connection:b').key, 'key-b');
+    assert.deepEqual(credentials.remove('connection:a'), { ok: true, deleted: true });
+    assert.equal(credentials.resolve('connection:a').source, 'missing');
+    assert.equal(credentials.resolve('connection:b').key, 'key-b');
   } finally {
-    f.cleanup();
+    item.cleanup();
   }
 });

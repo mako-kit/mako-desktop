@@ -9,6 +9,7 @@ const {
   ipcMain,
   nativeImage,
   nativeTheme,
+  safeStorage,
   shell,
 } = require('electron');
 const { createBinding } = require('../binding');
@@ -66,10 +67,11 @@ function runtimeSearch() {
 }
 
 function createRuntimeController() {
+  const userDataDir = app.getPath('userData');
   return new RuntimeController({
-    userDataDir: app.getPath('userData'),
+    userDataDir,
     configPath: defaultConfigPath(),
-    credentials: createCredentials(),
+    credentials: createCredentials({ userDataDir, safeStorage }),
     loadConfig,
     createBinding,
     SessionManager,
@@ -172,6 +174,13 @@ function registerIpc() {
   handle('mako:model-access-save', (payload) => controller.saveModelAccess(payload));
   handle('mako:model-access-retry', () => controller.retryModelAccess());
   handle('mako:model-access-reveal', (target) => revealModelAccess(target));
+  handle('mako:model-connections-list', () => controller.getModelConnections());
+  handle('mako:model-connections-save', (payload) => controller.saveModelConnection(payload));
+  handle('mako:model-connections-delete', (id) => controller.deleteModelConnection(id));
+  handle('mako:model-connections-set-current', (id) => controller.setCurrentModelConnection(id));
+  handle('mako:model-connections-delete-credential', (id) => controller.deleteModelCredential(id));
+  handle('mako:model-connections-fetch-models', (payload) => controller.fetchModels(payload));
+  handle('mako:sessions-model-settings', (payload) => controller.setSessionModelSettings(payload));
 }
 
 function capabilitiesView() {

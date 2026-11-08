@@ -29,6 +29,7 @@ class Session {
     onRunStarted = () => {},
     onRunAccepted = () => {},
     onHostToolState = () => {},
+    runOptions = {},
     pollIntervalMs = 25,
     sleep = defaultSleep,
   }) {
@@ -50,6 +51,7 @@ class Session {
     this.onRunStarted = onRunStarted;
     this.onRunAccepted = onRunAccepted;
     this.onHostToolState = onHostToolState;
+    this.runOptions = { ...runOptions };
     this.pollIntervalMs = pollIntervalMs;
     this.sleep = sleep;
 
@@ -117,12 +119,17 @@ class Session {
     return { phase: this.phase, status: this.status };
   }
 
-  startTurn(text, images = []) {
+  startTurn(text, images = [], options = this.runOptions) {
     const goal = typeof text === 'string' ? text.trim() : '';
     if (!goal) {
       return Promise.resolve({ ignored: true });
     }
-    return this.trackTurn(() => this.runTurn(goal, images));
+    const frozenOptions = { ...options };
+    return this.trackTurn(() => this.runTurn(goal, images, frozenOptions));
+  }
+
+  setRunOptions(options) {
+    this.runOptions = { ...options };
   }
 
   // steer 三种去向：注入活动 run / 终态竞争下被 core 降级入队 / 调用被拒绝。
@@ -312,7 +319,7 @@ class Session {
     return promise;
   }
 
-  async runTurn(goal, images = []) {
+  async runTurn(goal, images = [], options = {}) {
     try {
       if (!this.engine || this.phase === 'fatal') {
         this.notice('引擎不可用；请重启应用');
@@ -324,13 +331,17 @@ class Session {
       let run;
       const withImages = Array.isArray(images) && images.length > 0;
       if (status === CODES.STATUS_IDLE) {
-        run = withImages
-          ? this.binding.submitInput(this.engine, goal, images)
-          : this.binding.submit(this.engine, goal);
+        run = this.binding.submitInputWithOptions
+          ? this.binding.submitInputWithOptions(this.engine, goal, images, options)
+          : withImages
+            ? this.binding.submitInput(this.engine, goal, images)
+            : this.binding.submit(this.engine, goal);
       } else if (TERMINAL_STATUSES.has(status)) {
-        run = withImages
-          ? this.binding.continueTaskInput(this.engine, goal, images)
-          : this.binding.continueTask(this.engine, goal);
+        run = this.binding.continueTaskInputWithOptions
+          ? this.binding.continueTaskInputWithOptions(this.engine, goal, images, options)
+          : withImages
+            ? this.binding.continueTaskInput(this.engine, goal, images)
+            : this.binding.continueTask(this.engine, goal);
       } else if (status === CODES.STATUS_RUNNING) {
         this.phase = 'needs-resume';
         this.publishState();
@@ -340,7 +351,7 @@ class Session {
         this.notice(`无法从状态 ${status} 开始新回合`);
         return;
       }
-      this.onRunAccepted({ text: goal, hadImages: withImages });
+      this.onRunAccepted({ text: goal, hadImages: withImages, options: { ...options } });
       await this.executeRun(run);
       await this.drainQueue();
     } catch (err) {

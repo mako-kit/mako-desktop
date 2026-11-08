@@ -14,6 +14,7 @@ import { useAttachments } from './hooks/useAttachments.js';
 import { useCapabilities } from './hooks/useCapabilities.js';
 import { useDiagnostics } from './hooks/useDiagnostics.js';
 import { useQueue } from './hooks/useQueue.js';
+import { useModelConnections } from './hooks/useModelConnections.js';
 import { useSessions } from './hooks/useSessions.js';
 import { useTheme } from './hooks/useTheme.js';
 import { approvalModeLabels, phaseLabels, taskStatusLabel } from './lib/labels.mjs';
@@ -30,6 +31,7 @@ export default function App({ initialTheme }) {
   const [actionPending, setActionPending] = useState(false);
   const [modelPanelOpen, setModelPanelOpen] = useState(false);
   const [modelRetryPending, setModelRetryPending] = useState(false);
+  const [modelSettingsPending, setModelSettingsPending] = useState(false);
   const { preference: themePreference, setPreference: setThemePreference } = useTheme(initialTheme);
 
   const inputRef = useRef(null);
@@ -138,6 +140,24 @@ export default function App({ initialTheme }) {
   const queue = useQueue({ onNotice: (message) => noticeRef.current(message) });
   const diagnostics = useDiagnostics();
   const capabilities = useCapabilities({ onNotice: (message) => noticeRef.current(message) });
+  const modelConnections = useModelConnections({
+    onNotice: (message) => noticeRef.current(message),
+  });
+
+  async function updateModelSettings(settings) {
+    if (!sessions.active || modelSettingsPending) return { ok: false };
+    setModelSettingsPending(true);
+    try {
+      const result = await sessions.setModelSettings({
+        sessionId: sessions.active.id,
+        ...settings,
+      });
+      if (result?.pending) appendNotice('模型设置将在下一条消息生效');
+      return result;
+    } finally {
+      setModelSettingsPending(false);
+    }
+  }
 
   // 运行中输入的两种去向：steer 插入当前回合（结果由 main 推送 steer 消息显示），或排队。
   async function steer() {
@@ -347,6 +367,13 @@ export default function App({ initialTheme }) {
               onChange={(id, mode) => sessions.setApprovalMode(id, mode)}
             />
             <CapabilitiesPanel view={capabilities.view} />
+            <button
+              className="button settings-model-button"
+              type="button"
+              onClick={() => setModelPanelOpen(true)}
+            >
+              模型连接
+            </button>
           </>
         }
         sessionsSlot={
@@ -403,12 +430,19 @@ export default function App({ initialTheme }) {
             imageSupport={attachments.imageSupport}
             onAttach={attachments.pick}
             onRemoveAttachment={attachments.remove}
+            modelSnapshot={sessions.active?.modelSnapshot}
+            pendingModelSettings={sessions.active?.pendingModelSettings}
+            connections={modelConnections.connections}
+            onModelSettings={updateModelSettings}
+            modelSettingsPending={modelSettingsPending}
           />
         </div>
       </div>
       <ModelAccessPanel
         open={modelPanelOpen}
         onClose={() => setModelPanelOpen(false)}
+        view={modelConnections}
+        actions={modelConnections}
       />
     </div>
   );
