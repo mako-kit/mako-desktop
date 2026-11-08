@@ -222,7 +222,44 @@ desktop 用 `spawn(program, args, {shell:false, cwd})`，只继承最小非敏�
 6. 用户可停止/取消；desktop 同时 drain event 与 host cancel，晚到结果不复活 run。正常终态后可继续多轮。
 7. 应用异常 CLOSED 或重启发现 unfinished journal 时，新 engine 先重注册清单再 resume；恢复后的事件继续进入同一对话 UI。
 
-## 6. 最小验证与验收
+## 6. 视觉与交互约束
+
+Mako 与 Maker 同属品牌家族，只共享中性表面、真实状态、弱边界、适度圆角和克制动效；不复制 Maker 的三栏 CAD/CAM 工作台、设备流程或 Qt 技术栈，也不回到旧 Electron 的高饱和青色风格。Mako 固定使用现有 Electron + React + Koffi FFI，产品性格是安静、可信，界面始终服务于对话与执行。
+
+### 6.1 视觉语义
+
+light/dark 共用同一组语义 token，不机械反色：
+
+| token | Light | Dark | 用途 |
+| --- | --- | --- | --- |
+| `background` | `#F7F4EE` | `#1D2322` | 应用底色 |
+| `surface` | `#FFFEFB` | `#28302E` | 输入、用户消息和工具卡弱表面 |
+| `text-primary` | `#273531` | `#F3F1EA` | 正文与关键标签 |
+| `accent` | `#24786E` | `#75CBB8` | Mako 主操作、焦点与进行中 |
+| `external-effect` | `#C6502E` | `#FF986F` | 写入、网络、执行等外部副作用 |
+| `danger` | 独立危险红 | 独立危险红 | 停止、失败及不可逆风险 |
+
+- 珊瑚色不表示普通选中或成功，危险红也不得复用珊瑚色；颜色之外必须同时提供短标签、图标形状或文字状态。
+- 正文对比度至少 4.5:1，必要交互边界、焦点和状态图形至少 3:1；禁用态仍须可读。
+- 字体使用许可明确、可跨端分发的 `Source Sans 3 + Source Han Sans SC`，代码和参数使用 `Source Code Pro`，均走 OFL 许可资源；不得把 Avenir Next 当作统一可分发字体。
+- 常规反馈控制在 120-180ms，展开/面板切换控制在 180-240ms；不以动画掩盖等待、取消或失败，并完整支持 `prefers-reduced-motion`。
+
+### 6.2 对话与工具时间线
+
+- 复用现有 `Conversation`、`EventItem`、`Composer`、`ModelAccessPanel` 和错误卡结构，只补充语义 token、工具卡字段和状态，不做全量 UI 重写。
+- 助手正文保持无气泡，依靠排版和留白形成阅读节奏；用户输入使用弱 `surface` 气泡。工具调用按发生顺序进入同一时间线，不增加永久右栏。
+- 工具卡默认显示：工具名、`读取 / 写入 / 网络 / 执行` 类型、目标、真实状态和结果摘要；参数、stdout/stderr 与完整结构化结果按需展开，默认不倾倒大段 JSON。
+- 确认卡必须用明确短标签显示决策对象：exec 展示 `program / args / cwd / timeout`，文件工具展示 workspace 相对目标与读写类型，网络工具展示精确 origin。批准、拒绝、停止等关键动作保留文字，不使用纯图标。
+- `action_request` 只能显示“请求/等待确认”，host call 交付后才显示“执行中”，收到真实 result/cancel/terminal 后才显示完成、已取消或失败；不得预写成功或虚构进度。
+
+### 6.3 运行与停止反馈
+
+- Composer 的发送按钮在回合运行时原位切换为带“停止”短标签的危险态按钮，避免布局跳动；点击后进入“停止中”，继续展示 core/host 的真实 drain 状态，不能立即伪装回 idle。
+- 外部副作用卡使用珊瑚语义提示风险，停止和失败使用危险红；读取与正常完成保持中性或 Mako 青绿，不用满卡高饱和底色制造噪声。
+- 模型配置、凭证状态、连接错误和重试继续复用现有面板与结构化错误卡，不为 host tools 新建第二套设置或错误中心。
+- 本期验收不截图、不录屏；最终配色密度、圆角、动效手感及确认/停止交互由用户在真实 Electron 应用中验收。
+
+## 7. 最小验证与验收
 
 文档放行后实现作为一个事务完成，不拆 requirements/design/tasks 三件套。最小检查为：
 
@@ -235,7 +272,7 @@ desktop 用 `spawn(program, args, {shell:false, cwd})`，只继承最小非敏�
 
 通过标准：配置模型 -> 本地会话 -> 文字/图片 -> 多轮 -> 至少一次真实文件、网络、执行工具 -> 结构化结果 -> 停止/取消 -> 恢复全链闭环；core 内置工具未暴露，没有 sidecar、Qt、遗留引擎或平台权限分支。
 
-## 7. 待裁决（含推荐默认值）
+## 8. 待裁决（含推荐默认值）
 
 - **D1 网络默认范围**：推荐 `allowed_origins=[]`，未配置时不注册 fetch；由用户在配置文件显式加入精确 HTTPS origin。若希望开箱联网，可改为任意公网 HTTPS，但 SSRF 外的内容外传面会明显扩大。
 - **D2 exec 默认 allowlist**：推荐首版仅 `git`、`rg` 和项目已实际使用的构建命令 basename，按配置显式增加；`mako__process__exec` 永远列入 `escape_hatch_tools`，即使 full-access 也逐次确认。
