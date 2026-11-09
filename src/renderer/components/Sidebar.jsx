@@ -1,6 +1,20 @@
 import { useRef } from 'react';
 import { usePopover } from '../hooks/usePopover.js';
 
+const appearanceOptions = [
+  { value: 'auto', label: '跟随系统' },
+  { value: 'light', label: '浅色' },
+  { value: 'dark', label: '深色' },
+];
+
+const accentOptions = [
+  { value: 'blue', label: '清蓝' },
+  { value: 'teal', label: '湖青' },
+  { value: 'green', label: '松绿' },
+  { value: 'rose', label: '暖红' },
+  { value: 'orange', label: '暖橘' },
+];
+
 function SettingsIcon() {
   return (
     <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -15,11 +29,13 @@ export default function Sidebar({
   statusLabel,
   themePreference,
   onThemeChange,
+  accentPreference,
+  onAccentChange,
   sessionsSlot,
   settingsExtra = null,
 }) {
-  const themeSelectRef = useRef(null);
-  const settings = usePopover({ focusRef: themeSelectRef });
+  const firstAppearanceRef = useRef(null);
+  const settings = usePopover({ focusRef: firstAppearanceRef });
 
   return (
     <aside className="sidebar" aria-label="mako 导航">
@@ -52,20 +68,43 @@ export default function Sidebar({
           hidden={!settings.open}
           ref={settings.panelRef}
         >
-          <label className="settings-row" htmlFor="theme-select">
-            <span>外观</span>
-            <select
-              id="theme-select"
-              aria-label="选择主题"
-              value={themePreference}
-              onChange={(event) => onThemeChange(event.target.value)}
-              ref={themeSelectRef}
-            >
-              <option value="auto">自动</option>
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </select>
-          </label>
+          <h2 className="settings-title">设置</h2>
+          <section className="settings-section" aria-labelledby="appearance-heading">
+            <h3 id="appearance-heading">外观</h3>
+            <div className="appearance-choices" role="group" aria-label="外观模式">
+              {appearanceOptions.map((option, index) => (
+                <button
+                  className="appearance-choice"
+                  type="button"
+                  aria-pressed={themePreference === option.value}
+                  key={option.value}
+                  onClick={() => onThemeChange(option.value)}
+                  ref={index === 0 ? firstAppearanceRef : undefined}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="settings-section" aria-labelledby="accent-heading">
+            <h3 id="accent-heading">主题色</h3>
+            <div className="accent-choices" role="group" aria-label="主题色">
+              {accentOptions.map((option) => (
+                <button
+                  className="accent-choice"
+                  type="button"
+                  data-accent={option.value}
+                  aria-label={`主题色：${option.label}`}
+                  aria-pressed={accentPreference === option.value}
+                  key={option.value}
+                  onClick={() => onAccentChange(option.value)}
+                >
+                  <span className="accent-swatch" aria-hidden="true" />
+                  <span>{option.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
           {settingsExtra}
         </section>
       </div>

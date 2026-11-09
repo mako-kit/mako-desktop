@@ -32,7 +32,12 @@ export default function App({ initialTheme }) {
   const [modelPanelOpen, setModelPanelOpen] = useState(false);
   const [modelRetryPending, setModelRetryPending] = useState(false);
   const [modelSettingsPending, setModelSettingsPending] = useState(false);
-  const { preference: themePreference, setPreference: setThemePreference } = useTheme(initialTheme);
+  const {
+    preference: themePreference,
+    setPreference: setThemePreference,
+    accent: accentPreference,
+    setAccent: setAccentPreference,
+  } = useTheme(initialTheme);
 
   const inputRef = useRef(null);
   const conversationRef = useRef(null);
@@ -359,6 +364,8 @@ export default function App({ initialTheme }) {
         statusLabel={phaseLabels[phase] || phase}
         themePreference={themePreference}
         onThemeChange={setThemePreference}
+        accentPreference={accentPreference}
+        onAccentChange={setAccentPreference}
         settingsExtra={
           <>
             <ApprovalModeSelect

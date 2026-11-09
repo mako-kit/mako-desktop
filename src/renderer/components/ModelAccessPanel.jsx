@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import DestructiveConfirmDialog from './DestructiveConfirmDialog.jsx';
 
 const EMPTY_FORM = {
   id: '',
@@ -37,6 +38,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
   const [catalog, setCatalog] = useState([]);
   const [catalogWarnings, setCatalogWarnings] = useState([]);
   const [catalogFetchedAt, setCatalogFetchedAt] = useState('');
+  const [confirmation, setConfirmation] = useState(null);
 
   const selected = useMemo(
     () => view.connections.find((connection) => connection.id === form.id) || null,
@@ -52,6 +54,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
     setCatalog([]);
     setCatalogWarnings([]);
     setCatalogFetchedAt('');
+    setConfirmation(null);
   }, [open, view.currentId, view.connections]);
 
   if (!open) return null;
@@ -111,11 +114,42 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
     }
   }
 
+  function requestCredentialDeletion() {
+    if (!selected) return;
+    setConfirmation({
+      kind: 'credential',
+      title: `删除“${selected.name}”的已保存凭证？`,
+      description: '连接配置会保留，但之后启动或重建模型运行时需要环境变量凭证，或重新保存 API 密钥。',
+      confirmLabel: '删除凭证',
+    });
+  }
+
+  function requestConnectionDeletion() {
+    if (!selected) return;
+    setConfirmation({
+      kind: 'connection',
+      title: `删除模型连接“${selected.name}”？`,
+      description: `将删除 ${endpointHost(selected.baseUrl)} 的连接配置及其已保存凭证。正在使用或作为新会话默认的连接不会被删除。`,
+      confirmLabel: '删除连接',
+    });
+  }
+
+  async function confirmDeletion() {
+    const requested = confirmation;
+    setConfirmation(null);
+    if (!requested || !selected) return;
+    if (requested.kind === 'credential') {
+      await run('credential', () => actions.deleteCredential(selected.id));
+    } else if (requested.kind === 'connection') {
+      await run('delete', () => actions.remove(selected.id));
+    }
+  }
+
   return (
     <div className="model-access-backdrop" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
-      <section className="model-access-panel connection-panel" role="dialog" aria-modal="true" aria-labelledby="model-access-title">
+      <section className="model-access-panel connection-panel" role="dialog" aria-modal="true" aria-labelledby="model-access-title" aria-hidden={Boolean(confirmation)} inert={confirmation ? true : undefined}>
         <header className="model-access-header">
           <div>
             <h2 id="model-access-title">模型连接</h2>
@@ -195,16 +229,21 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
                 <button className="button" type="button" disabled={Boolean(pending)} onClick={() => run('current', () => actions.setCurrent(selected.id))}>设为新会话默认</button>
               ) : null}
               {selected ? (
-                <button className="button" type="button" disabled={Boolean(pending) || source === 'env'} onClick={() => run('credential', () => actions.deleteCredential(selected.id))}>删除已保存凭证</button>
+                <button className="button" type="button" disabled={Boolean(pending) || source === 'env'} onClick={requestCredentialDeletion}>删除已保存凭证</button>
               ) : null}
               {selected ? (
-                <button className="button danger-button" type="button" disabled={Boolean(pending)} onClick={() => run('delete', () => actions.remove(selected.id))}>删除连接</button>
+                <button className="button danger-button" type="button" disabled={Boolean(pending)} onClick={requestConnectionDeletion}>删除连接</button>
               ) : null}
               <button className="button primary" type="button" disabled={Boolean(pending)} onClick={save}>{pending === 'save' ? '保存中…' : '保存'}</button>
             </footer>
           </div>
         </div>
       </section>
+      <DestructiveConfirmDialog
+        confirmation={confirmation}
+        onCancel={() => setConfirmation(null)}
+        onConfirm={confirmDeletion}
+      />
     </div>
   );
 }

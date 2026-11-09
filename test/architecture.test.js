@@ -194,6 +194,67 @@ test('the model access panel keeps the typed key ephemeral', () => {
   assert.equal(panel.includes('process.env'), false);
 });
 
+test('destructive model-connection actions share a cancel-first confirmation', () => {
+  const panel = read('src', 'renderer', 'components', 'ModelAccessPanel.jsx');
+  const confirm = read('src', 'renderer', 'components', 'DestructiveConfirmDialog.jsx');
+
+  assert.match(panel, /onClick=\{requestCredentialDeletion\}/);
+  assert.match(panel, /onClick=\{requestConnectionDeletion\}/);
+  assert.match(panel, /title: `删除“\$\{selected\.name\}”的已保存凭证？`/);
+  assert.match(panel, /title: `删除模型连接“\$\{selected\.name\}”？`/);
+  assert.equal((panel.match(/actions\.deleteCredential/g) || []).length, 1);
+  assert.equal((panel.match(/actions\.remove/g) || []).length, 1);
+
+  assert.match(confirm, /role="alertdialog"/);
+  assert.match(confirm, /aria-modal="true"/);
+  assert.match(confirm, /cancelRef\.current\?\.focus\(\)/);
+  assert.match(confirm, /event\.key !== 'Escape'/);
+  assert.match(confirm, /event\.target === event\.currentTarget/);
+  assert.match(confirm, /ref=\{cancelRef\}/);
+});
+
+test('light and dark surfaces use neutral semantic tokens and preserve selectable content', () => {
+  const styles = read('src', 'renderer', 'styles.css');
+  const main = read('src', 'main', 'index.js');
+
+  assert.match(styles, /--bg: #15181d;/);
+  assert.match(styles, /--sidebar-bg: #1c2026;/);
+  assert.match(styles, /--accent: #f3a06d;/);
+  assert.match(styles, /--accent-foreground: #171a1f;/);
+  assert.match(styles, /--bg: #f3f5f7;/);
+  assert.match(styles, /--sidebar-bg: #e9edf1;/);
+  assert.match(styles, /--accent: #b94f22;/);
+  assert.match(styles, /--accent-foreground: #ffffff;/);
+  assert.match(styles, /--focus-ring: var\(--accent\);/);
+  for (const candidate of ['#3366ee', '#087e8b', '#16784b', '#c44458', '#c45a2a']) {
+    assert.ok(styles.includes(candidate), candidate);
+  }
+  for (const rejected of ['#f7f4ee', '#eeeae2', '#fffefb', '#1d2322', '#232a28']) {
+    assert.equal(styles.includes(rejected), false, rejected);
+  }
+  assert.match(main, /dark: '#1c2026'/);
+  assert.match(main, /light: '#e9edf1'/);
+  assert.match(styles, /body \{[\s\S]*?user-select: none;/);
+  assert.match(styles, /input,[\s\S]*?\.event-body,[\s\S]*?user-select: text;/);
+  assert.match(styles, /\.model-path-row code,[\s\S]*?\.error-detail,[\s\S]*?\.diagnostic-banner details/);
+});
+
+test('settings expose real appearance and persistent accent choices without fake language controls', () => {
+  const sidebar = read('src', 'renderer', 'components', 'Sidebar.jsx');
+  const theme = read('src', 'renderer', 'hooks', 'useTheme.js');
+
+  for (const label of ['跟随系统', '浅色', '深色', '清蓝', '湖青', '松绿', '暖红', '暖橘']) {
+    assert.ok(sidebar.includes(label), label);
+  }
+  assert.match(sidebar, /aria-pressed=\{themePreference === option\.value\}/);
+  assert.match(sidebar, /aria-pressed=\{accentPreference === option\.value\}/);
+  assert.equal(sidebar.includes('语言'), false);
+  assert.match(theme, /const ACCENT_STORAGE_KEY = 'mako\.accent'/);
+  assert.match(theme, /return accentValues\.has\(stored\) \? stored : 'orange'/);
+  assert.match(theme, /document\.documentElement\.dataset\.accent = accent/);
+  assert.match(theme, /window\.localStorage\.setItem\(ACCENT_STORAGE_KEY, value\)/);
+});
+
 test('the composer supports a session-only manual model without exposing credentials', () => {
   const composer = read('src', 'renderer', 'components', 'Composer.jsx');
   assert.match(composer, /className="composer-model-input"/);

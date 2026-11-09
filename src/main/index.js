@@ -29,8 +29,8 @@ let rendererReady = false;
 let shuttingDown = false;
 const pendingMessages = [];
 const sidebarBackground = Object.freeze({
-  dark: '#232a28',
-  light: '#eeeae2',
+  dark: '#1c2026',
+  light: '#e9edf1',
 });
 
 function post(message) {
