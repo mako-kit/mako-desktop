@@ -195,14 +195,14 @@ export default function EventItem({
 
   if (item.kind === 'error') {
     const structured = hasStructuredError(item);
-    const layout = errorActionLayout(item.reason, item.retryable);
+    const layout = errorActionLayout(item.reason, item.retryable, item.httpStatus);
     return (
       <article className="event event-error">
         <EventLabel>错误</EventLabel>
         <div className="event-body">{item.message}</div>
         {structured ? (
           <div className="error-detail">
-            <span>原因：{errorReasonLabel(item.reason)}</span>
+            <span>原因：{errorReasonLabel(item.reason, item.httpStatus)}</span>
             {item.httpStatus !== undefined && item.httpStatus !== null ? (
               <span className="event-meta">HTTP {item.httpStatus}</span>
             ) : null}

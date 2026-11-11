@@ -309,6 +309,14 @@ test('error action layout follows reason family and retryable', () => {
   });
 });
 
+test('an unclassified HTTP 404 points to the endpoint configuration without parsing text', () => {
+  assert.equal(errors.errorReasonLabel('internal', 404), '接口路径或资源不存在');
+  assert.deepEqual(errors.errorActionLayout('internal', false, 404), {
+    primary: 'config',
+    retryDisabled: true,
+  });
+});
+
 test('startup action layout makes retry primary for read-only config failures', () => {
   assert.deepEqual(errors.startupActionLayout('config-fatal', 'config-fatal'), {
     primary: 'retry',

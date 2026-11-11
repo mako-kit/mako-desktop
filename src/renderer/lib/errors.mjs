@@ -33,9 +33,12 @@ const CONFIG_FIRST_REASONS = new Set([
   'unsupported_param',
 ]);
 
-export function errorReasonLabel(reason) {
+export function errorReasonLabel(reason, httpStatus = null) {
   if (reason === undefined || reason === null || reason === '') {
     return '';
+  }
+  if (reason === 'internal' && httpStatus === 404) {
+    return '接口路径或资源不存在';
   }
   return errorReasonLabels[reason] || String(reason);
 }
@@ -45,9 +48,12 @@ export function connectionKindLabel(kind) {
 }
 
 // retryable 缺省时允许重试；只有 core 明确给出 false 才禁用。
-export function errorActionLayout(reason, retryable) {
+export function errorActionLayout(reason, retryable, httpStatus = null) {
   return {
-    primary: CONFIG_FIRST_REASONS.has(reason) ? 'config' : 'retry',
+    primary:
+      CONFIG_FIRST_REASONS.has(reason) || (reason === 'internal' && httpStatus === 404)
+        ? 'config'
+        : 'retry',
     retryDisabled: retryable === false,
   };
 }

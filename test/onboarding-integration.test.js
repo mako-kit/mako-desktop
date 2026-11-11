@@ -322,7 +322,7 @@ test('saving while a turn runs leaves the engine intact; idle retry rebuilds and
   }
 });
 
-function startStatusServer(status, body) {
+function startStatusServer(status, body, { basePath = '/v1' } = {}) {
   const requests = [];
   const server = http.createServer((request, response) => {
     let raw = '';
@@ -345,7 +345,7 @@ function startStatusServer(status, body) {
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address();
       resolve({
-        baseUrl: `http://127.0.0.1:${port}/v1`,
+        baseUrl: `http://127.0.0.1:${port}${basePath}`,
         requests,
         close: () =>
           new Promise((done) => {
@@ -356,6 +356,33 @@ function startStatusServer(status, body) {
     });
   });
 }
+
+test('a provider route 404 preserves the configured path and structured HTTP status', async () => {
+  const server = await startStatusServer(
+    404,
+    '{"error":"Not Found","message":"Route /openai/chat/completions not found"}',
+    { basePath: '/openai' },
+  );
+  const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
+
+  try {
+    assert.equal(harness.credentials.save('fake-route-key').saved, true);
+    assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.READY);
+    await harness.controller.getManager().current().startTurn('verify exact route');
+
+    assert.equal(server.requests.length > 0, true);
+    assert.equal(
+      server.requests.every((request) => request.url === '/openai/chat/completions'),
+      true,
+    );
+    const error = eventOf(harness.messages, 'error');
+    assert.equal(error.reason, 'internal');
+    assert.equal(error.http_status, 404);
+    assert.match(error.message, /Route \/openai\/chat\/completions not found/);
+  } finally {
+    await closeHarness(harness, server);
+  }
+});
 
 test('connection test uses GET /models, classifies status, and never builds an engine', async () => {
   const server = await startStatusServer(401, '{"error":"denied"}');
