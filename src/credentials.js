@@ -137,9 +137,7 @@ function createCredentials({
     }
   }
 
-  function resolve(credentialRef = defaultRef) {
-    const external = envKey();
-    if (external) return { key: external, source: 'env' };
+  function readStored(credentialRef = defaultRef) {
     const migration = migrateLegacy(credentialRef);
     if (migration && !migration.ok) return { key: null, source: migration.source };
     if (!backend().available) return { key: null, source: 'secure-store-unavailable' };
@@ -165,6 +163,12 @@ function createCredentials({
     }
   }
 
+  function resolve(credentialRef = defaultRef) {
+    const external = envKey();
+    if (external) return { key: external, source: 'env' };
+    return readStored(credentialRef);
+  }
+
   function describe(credentialRef = defaultRef) {
     const resolved = resolve(credentialRef);
     const labels = {
@@ -187,7 +191,6 @@ function createCredentials({
   function save(key, credentialRef = defaultRef) {
     const value = typeof key === 'string' ? key.trim() : '';
     if (!value) return { ok: false, message: '密钥不能为空' };
-    if (envKey()) return { ok: true, saved: false, skipped: 'env-preferred' };
     try {
       return saveEncrypted(credentialRef, value);
     } catch (_error) {
@@ -196,7 +199,6 @@ function createCredentials({
   }
 
   function remove(credentialRef = defaultRef) {
-    if (envKey()) return { ok: false, message: '环境变量覆盖期间不能删除已保存凭证' };
     try {
       const store = readStore(storePath);
       if (!Object.hasOwn(store.credentials, credentialRef)) return { ok: true, deleted: false };
@@ -209,7 +211,16 @@ function createCredentials({
     }
   }
 
-  return Object.freeze({ authPath, storePath, backend, resolve, describe, save, remove });
+  return Object.freeze({
+    authPath,
+    storePath,
+    backend,
+    resolve,
+    readStored,
+    describe,
+    save,
+    remove,
+  });
 }
 
 module.exports = {

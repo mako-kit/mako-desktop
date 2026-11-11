@@ -31,9 +31,11 @@ function rendererSources() {
     .join('\n');
 }
 
-test('renderer and preload never see the API key or C ABI', () => {
+test('only the controlled model editor receives an API key; C ABI stays in main', () => {
+  const panel = read('src', 'renderer', 'components', 'ModelAccessPanel.jsx');
+  const rendererWithoutPanel = rendererSources().replace(panel, '');
   const sources = [
-    rendererSources(),
+    rendererWithoutPanel,
     read('src', 'preload', 'index.js'),
   ];
   for (const source of sources) {
@@ -43,6 +45,9 @@ test('renderer and preload never see the API key or C ABI', () => {
     assert.equal(source.includes('koffi'), false);
     assert.equal(source.includes('libmako_core'), false);
   }
+  assert.match(panel, /actions\.readCredential\(connection\.id\)/);
+  assert.match(panel, /value=\{form\.apiKey\}/);
+  assert.equal((rendererSources().match(/readCredential/g) || []).length, 2);
   assert.equal(rendererSources().includes('require('), false);
 });
 
@@ -113,6 +118,7 @@ const PRELOAD_INVOKE_CHANNELS = [
   'mako:model-access-retry',
   'mako:model-access-reveal',
   'mako:model-connections-list',
+  'mako:model-connections-read-credential',
   'mako:model-connections-save',
   'mako:model-connections-delete',
   'mako:model-connections-set-current',
@@ -171,7 +177,7 @@ test('markdown keeps sanitization and user messages stay plain text', () => {
   assert.equal(userBranch.includes('MarkdownBody'), false);
 });
 
-test('the model access panel keeps the typed key ephemeral', () => {
+test('the model access panel reloads the saved key and clears it on close', () => {
   const panel = read('src', 'renderer', 'components', 'ModelAccessPanel.jsx');
   for (const forbidden of [
     'localStorage',
@@ -182,14 +188,15 @@ test('the model access panel keeps the typed key ephemeral', () => {
   ]) {
     assert.equal(panel.includes(forbidden), false, forbidden);
   }
-  assert.match(panel, /type="password"/);
+  assert.match(panel, /type=\{showKey \? 'text' : 'password'\}/);
   assert.match(panel, /autoComplete="off"/);
-  assert.match(panel, /replacementKey: ''/);
-  assert.match(panel, /source === 'env' \|\| !secureAvailable/);
-  assert.match(panel, /form\.replacementKey\.trim\(\)/);
-  assert.equal(panel.includes('showKey'), false);
-  assert.equal(panel.includes('reveal'), false);
-  assert.equal(panel.includes('MAKO_API_KEY'), false);
+  assert.match(panel, /apiKey: ''/);
+  assert.match(panel, /actions\.readCredential\(connection\.id\)/);
+  assert.match(panel, /setForm\(EMPTY_FORM\)/);
+  assert.match(panel, /setShowKey\(false\)/);
+  assert.match(panel, /aria-pressed=\{showKey\}/);
+  assert.match(panel, /form\.apiKey\.trim\(\)/);
+  assert.match(panel, /当前实际使用环境变量 MAKO_API_KEY/);
   assert.equal(panel.includes('api_key'), false);
   assert.equal(panel.includes('process.env'), false);
 });

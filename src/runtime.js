@@ -524,6 +524,22 @@ class RuntimeController {
     return listModelConnections(this.loadedConfig, this.credentials);
   }
 
+  getModelCredential(id) {
+    const connection = this.loadedConfig?.config.model_connections.find((item) => item.id === id);
+    if (!connection) return { ok: false, message: '未知模型连接' };
+    const stored = this.credentials.readStored(connection.credential_ref);
+    const effective = this.credentials.describe(connection.credential_ref);
+    if (stored.source === 'unreadable' || stored.source === 'legacy-plaintext-detected') {
+      return { ok: false, message: effective.label };
+    }
+    return {
+      ok: true,
+      key: stored.key || '',
+      stored: Boolean(stored.key),
+      envOverride: effective.source === 'env',
+    };
+  }
+
   saveModelConnection(payload = {}) {
     if (!this.loadedConfig) return { ok: false, message: '配置文件不可读，请先修复' };
     const result = saveModelConnection({
@@ -600,8 +616,8 @@ class RuntimeController {
     const status = connection ? this.credentials.describe(connection.credential_ref) : null;
     const explicit = status?.source === 'env'
       ? ''
-      : typeof payload.replacementKey === 'string'
-        ? payload.replacementKey.trim()
+      : typeof payload.apiKey === 'string'
+        ? payload.apiKey.trim()
         : '';
     const resolved = explicit
       ? { key: explicit }
@@ -639,7 +655,7 @@ class RuntimeController {
     return this.fetchModels({
       id: connection?.id,
       baseUrl: payload.baseUrl,
-      replacementKey: payload.key,
+      apiKey: payload.key,
     });
   }
 

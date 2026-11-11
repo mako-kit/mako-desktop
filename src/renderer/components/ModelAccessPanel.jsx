@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import DestructiveConfirmDialog from './DestructiveConfirmDialog.jsx';
 
 const EMPTY_FORM = {
@@ -7,10 +7,10 @@ const EMPTY_FORM = {
   baseUrl: 'https://api.openai.com/v1',
   model: '',
   reasoningEffortSupport: 'unknown',
-  replacementKey: '',
+  apiKey: '',
 };
 
-function formFor(connection) {
+function formFor(connection, apiKey = '') {
   return connection
     ? {
         id: connection.id,
@@ -18,9 +18,19 @@ function formFor(connection) {
         baseUrl: connection.baseUrl,
         model: connection.model,
         reasoningEffortSupport: connection.reasoningEffortSupport || 'unknown',
-        replacementKey: '',
+        apiKey,
       }
     : { ...EMPTY_FORM };
+}
+
+function EyeIcon({ visible }) {
+  return (
+    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+      <circle cx="12" cy="12" r="2.5" />
+      {visible ? <path d="m4 4 16 16" /> : null}
+    </svg>
+  );
 }
 
 function endpointHost(baseUrl) {
@@ -39,6 +49,10 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
   const [catalogWarnings, setCatalogWarnings] = useState([]);
   const [catalogFetchedAt, setCatalogFetchedAt] = useState('');
   const [confirmation, setConfirmation] = useState(null);
+  const [showKey, setShowKey] = useState(false);
+  const [credentialLoading, setCredentialLoading] = useState(false);
+  const credentialRequestRef = useRef(0);
+  const initializedRef = useRef(false);
 
   const selected = useMemo(
     () => view.connections.find((connection) => connection.id === form.id) || null,
@@ -46,27 +60,86 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedRef.current = false;
+      credentialRequestRef.current += 1;
+      setForm(EMPTY_FORM);
+      setShowKey(false);
+      setCredentialLoading(false);
+      return;
+    }
+    if (initializedRef.current || view.connections.length === 0) return;
+    initializedRef.current = true;
     const connection =
       view.connections.find((item) => item.id === view.currentId) || view.connections[0] || null;
-    setForm(formFor(connection));
+    selectConnection(connection);
+  }, [open, view.currentId, view.connections]);
+
+  function clearFeedback() {
     setMessage('');
     setCatalog([]);
     setCatalogWarnings([]);
     setCatalogFetchedAt('');
     setConfirmation(null);
-  }, [open, view.currentId, view.connections]);
+  }
+
+  async function selectConnection(connection) {
+    const requestId = credentialRequestRef.current + 1;
+    credentialRequestRef.current = requestId;
+    setForm(formFor(connection));
+    setShowKey(false);
+    clearFeedback();
+    if (!connection) {
+      setCredentialLoading(false);
+      return;
+    }
+    setCredentialLoading(true);
+    try {
+      const result = await actions.readCredential(connection.id);
+      if (credentialRequestRef.current !== requestId) return;
+      if (!result || result.ok === false) {
+        setMessage(result?.message || '无法读取已保存密钥');
+        return;
+      }
+      setForm((current) =>
+        current.id === connection.id
+          ? { ...current, apiKey: typeof result.key === 'string' ? result.key : '' }
+          : current,
+      );
+    } catch (error) {
+      if (credentialRequestRef.current === requestId) {
+        setMessage(error?.message || String(error));
+      }
+    } finally {
+      if (credentialRequestRef.current === requestId) setCredentialLoading(false);
+    }
+  }
+
+  function closePanel() {
+    credentialRequestRef.current += 1;
+    setForm(EMPTY_FORM);
+    setShowKey(false);
+    setCredentialLoading(false);
+    onClose();
+  }
 
   if (!open) return null;
 
-  const source = selected?.credentialStatus?.source || 'missing';
-  const secureAvailable = selected?.credentialStatus?.backend?.available !== false;
-  const keyDisabled = pending !== '' || source === 'env' || !secureAvailable;
-  const canFetch = source === 'env' || source === 'secure-store' || Boolean(form.replacementKey.trim());
+  const fallbackStatus = view.connections[0]?.credentialStatus;
+  const source = selected?.credentialStatus?.source || fallbackStatus?.source || 'missing';
+  const secureAvailable =
+    (selected?.credentialStatus?.backend || fallbackStatus?.backend)?.available !== false;
+  const keyDisabled = pending !== '' || credentialLoading || !secureAvailable;
+  const canFetch = source === 'env' || Boolean(form.apiKey.trim());
+  const keyHint = source === 'env'
+    ? form.apiKey
+      ? '密钥已安全保存；当前实际使用环境变量 MAKO_API_KEY'
+      : '当前实际使用环境变量 MAKO_API_KEY；此连接尚未保存独立密钥'
+    : selected?.credentialStatus?.label || '新连接尚未保存凭证';
 
   function update(field, value) {
     setForm((current) => ({ ...current, [field]: value }));
-    if (field === 'baseUrl' || field === 'replacementKey') {
+    if (field === 'baseUrl' || field === 'apiKey') {
       setCatalog([]);
       setCatalogWarnings([]);
       setCatalogFetchedAt('');
@@ -88,10 +161,17 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
   }
 
   async function save() {
+    const wasNew = !form.id;
+    const apiKey = form.apiKey.trim();
     const result = await run('save', () => actions.save(form));
     if (result?.ok) {
-      setMessage(result.warning || '连接已保存');
-      if (result.connection) setForm(formFor(result.connection));
+      setMessage(
+        result.warning || (wasNew && result.becameCurrent
+          ? '连接已保存，并设为新会话默认'
+          : '连接已保存'),
+      );
+      if (result.connection) setForm(formFor(result.connection, apiKey));
+      setShowKey(false);
     }
   }
 
@@ -100,7 +180,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
       actions.fetchModels({
         ...(form.id ? { id: form.id } : {}),
         baseUrl: form.baseUrl,
-        ...(form.replacementKey.trim() ? { replacementKey: form.replacementKey.trim() } : {}),
+        ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
       }),
     );
     if (!result) return;
@@ -139,15 +219,20 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
     setConfirmation(null);
     if (!requested || !selected) return;
     if (requested.kind === 'credential') {
-      await run('credential', () => actions.deleteCredential(selected.id));
+      const result = await run('credential', () => actions.deleteCredential(selected.id));
+      if (result?.ok) {
+        setForm((current) => ({ ...current, apiKey: '' }));
+        setShowKey(false);
+      }
     } else if (requested.kind === 'connection') {
-      await run('delete', () => actions.remove(selected.id));
+      const result = await run('delete', () => actions.remove(selected.id));
+      if (result?.ok) await selectConnection(null);
     }
   }
 
   return (
     <div className="model-access-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
+      if (event.target === event.currentTarget) closePanel();
     }}>
       <section className="model-access-panel connection-panel" role="dialog" aria-modal="true" aria-labelledby="model-access-title" aria-hidden={Boolean(confirmation)} inert={confirmation ? true : undefined}>
         <header className="model-access-header">
@@ -155,7 +240,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
             <h2 id="model-access-title">模型连接</h2>
             <p className="model-access-subtitle">管理 OpenAI-compatible 端点；密钥由系统安全存储保护。</p>
           </div>
-          <button className="icon-button model-access-close" type="button" aria-label="关闭" onClick={onClose}>×</button>
+          <button className="icon-button model-access-close" type="button" aria-label="关闭" onClick={closePanel}>×</button>
         </header>
 
         <div className="connection-layout">
@@ -165,13 +250,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
                 className={connection.id === form.id ? 'connection-row active' : 'connection-row'}
                 type="button"
                 key={connection.id}
-                onClick={() => {
-                  setForm(formFor(connection));
-                  setCatalog([]);
-                  setCatalogWarnings([]);
-                  setCatalogFetchedAt('');
-                  setMessage('');
-                }}
+                onClick={() => selectConnection(connection)}
               >
                 <strong>{connection.name}</strong>
                 <span>{endpointHost(connection.baseUrl)} · {connection.model}</span>
@@ -181,7 +260,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
                 </small>
               </button>
             ))}
-            <button className="button connection-create" type="button" onClick={() => setForm(formFor(null))}>新建连接</button>
+            <button className="button connection-create" type="button" onClick={() => selectConnection(null)}>新建连接</button>
           </aside>
 
           <div className="connection-form">
@@ -217,11 +296,32 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
                 <option value="unsupported">不支持（仅自动）</option>
               </select>
             </label>
-            <label className="model-field">
-              <span>替换密钥</span>
-              <input type="password" autoComplete="off" value={form.replacementKey} disabled={keyDisabled} placeholder={source === 'env' ? '环境变量凭证正在覆盖' : secureAvailable ? '留空则保持现有凭证' : '系统安全存储不可用'} onChange={(event) => update('replacementKey', event.target.value)} />
-            </label>
-            <p className="model-key-hint">{selected?.credentialStatus?.label || '新连接尚未保存凭证'}</p>
+            <div className="model-field">
+              <label htmlFor="model-api-key">API Key</label>
+              <div className="model-key-row">
+                <input
+                  id="model-api-key"
+                  type={showKey ? 'text' : 'password'}
+                  autoComplete="off"
+                  value={form.apiKey}
+                  disabled={keyDisabled}
+                  placeholder={credentialLoading ? '读取中…' : secureAvailable ? '输入 API Key' : '系统安全存储不可用'}
+                  onChange={(event) => update('apiKey', event.target.value)}
+                />
+                <button
+                  className="model-key-toggle"
+                  type="button"
+                  aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
+                  aria-pressed={showKey}
+                  title={showKey ? '隐藏 API Key' : '显示 API Key'}
+                  disabled={keyDisabled || !form.apiKey}
+                  onClick={() => setShowKey((visible) => !visible)}
+                >
+                  <EyeIcon visible={showKey} />
+                </button>
+              </div>
+            </div>
+            <p className="model-key-hint">{keyHint}</p>
             {message ? <div className="model-feedback" role="status">{message}</div> : null}
 
             <footer className="connection-actions">
@@ -229,7 +329,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
                 <button className="button" type="button" disabled={Boolean(pending)} onClick={() => run('current', () => actions.setCurrent(selected.id))}>设为新会话默认</button>
               ) : null}
               {selected ? (
-                <button className="button" type="button" disabled={Boolean(pending) || source === 'env'} onClick={requestCredentialDeletion}>删除已保存凭证</button>
+                <button className="button" type="button" disabled={Boolean(pending)} onClick={requestCredentialDeletion}>删除已保存凭证</button>
               ) : null}
               {selected ? (
                 <button className="button danger-button" type="button" disabled={Boolean(pending)} onClick={requestConnectionDeletion}>删除连接</button>

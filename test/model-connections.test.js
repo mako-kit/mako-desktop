@@ -57,7 +57,7 @@ test('legacy config becomes a stable default connection and CRUD preserves unkno
         baseUrl: 'https://second.example/v1/',
         model: 'model-2',
         reasoningEffortSupport: 'supported',
-        replacementKey: 'secret-2',
+        apiKey: 'secret-2',
       },
       credentials: item.credentials,
       reload: item.reload,
@@ -67,6 +67,8 @@ test('legacy config becomes a stable default connection and CRUD preserves unkno
     loaded = saved.loaded;
     assert.equal(loaded.config.model_connections.length, 2);
     const second = loaded.config.model_connections.find((connection) => connection.name === 'Second');
+    assert.equal(loaded.config.current_model_connection_id, second.id);
+    assert.equal(saved.becameCurrent, true);
     assert.equal(second.base_url, 'https://second.example/v1');
     assert.equal(second.reasoning_effort_support, 'supported');
     assert.deepEqual(JSON.parse(fs.readFileSync(item.configPath, 'utf8')).unknown, { keep: true });
@@ -104,8 +106,14 @@ test('delete protects current, last, and session-referenced connections', () => 
       credentials: item.credentials,
       reload: item.reload,
     }).ok, false);
-    const removed = deleteModelConnection({
+    const restoredCurrent = setCurrentModelConnection({
       loaded: saved.loaded,
+      configPath: item.configPath,
+      id: first.config.model_connections[0].id,
+      reload: item.reload,
+    });
+    const removed = deleteModelConnection({
+      loaded: restoredCurrent.loaded,
       configPath: item.configPath,
       id: second.id,
       usageCount: 0,

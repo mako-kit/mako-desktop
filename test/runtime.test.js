@@ -43,6 +43,11 @@ function memoryCredentials({ key = TEST_KEY, source = 'auth', saveResult } = {})
     resolve() {
       return { ...current };
     },
+    readStored() {
+      return current.source === 'env'
+        ? { key: null, source: 'missing' }
+        : { key: current.key, source: current.key ? 'secure-store' : 'missing' };
+    },
     describe() {
       return current.key
         ? {
@@ -251,11 +256,16 @@ test('connection mutation IPC results do not expose the loaded desktop config', 
       name: 'Second',
       baseUrl: 'https://second.example/v1',
       model: 'model-2',
-      replacementKey: 'replacement-secret',
+      apiKey: 'replacement-secret',
     });
     assert.equal(result.ok, true);
+    assert.equal(result.becameCurrent, true);
     assert.equal(Object.hasOwn(result, 'loaded'), false);
     assert.equal(Object.hasOwn(result.connection, 'apiKey'), false);
+    assert.equal(JSON.stringify(result).includes('replacement-secret'), false);
+    const edited = harness.controller.getModelCredential(result.connection.id);
+    assert.equal(edited.ok, true);
+    assert.equal(edited.key === 'replacement-secret', true);
   } finally {
     harness.cleanup();
   }

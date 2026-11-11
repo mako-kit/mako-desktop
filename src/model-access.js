@@ -166,6 +166,18 @@ function saveModelAccess({
       message: '配置已保存；当前使用环境变量密钥',
     };
   }
+  if (credentials.describe().source === 'env') {
+    return {
+      ok: true,
+      savedKey: true,
+      skippedEnv: false,
+      applied: false,
+      config: nextLoaded.config,
+      configPath: nextLoaded.configPath || file,
+      warning: '密钥已安全保存；当前运行仍使用环境变量 MAKO_API_KEY',
+      message: '配置和密钥已保存；当前使用环境变量密钥',
+    };
+  }
   return {
     ok: true,
     savedKey: true,

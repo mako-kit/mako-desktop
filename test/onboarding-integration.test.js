@@ -160,6 +160,100 @@ test('missing credential blocks runtime; saving encrypted credentials enables a 
   }
 });
 
+test('saved connection key survives editor reload and authenticates a new session', async () => {
+  const server = await startFakeModel(() => textReply('credential applied'));
+  const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
+  const keyA = 'fake-editor-key-a';
+  const keyB = 'fake-editor-key-b';
+
+  try {
+    assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.NEEDS_CREDENTIAL);
+    const payload = {
+      name: 'Fake Provider',
+      baseUrl: server.baseUrl,
+      model: 'fake-model',
+      reasoningEffortSupport: 'unknown',
+    };
+
+    const savedA = harness.controller.saveModelConnection({ ...payload, apiKey: keyA });
+    assert.equal(savedA.savedKey, true);
+    assert.equal(savedA.becameCurrent, true);
+    const connectionId = savedA.connection.id;
+    assert.equal(harness.controller.getModelConnections().currentId, connectionId);
+    const firstOpen = harness.controller.getModelCredential(connectionId);
+    assert.equal(firstOpen.ok, true);
+    assert.equal(firstOpen.key === keyA, true);
+
+    const reopened = harness.controller.getModelCredential(connectionId);
+    assert.equal(reopened.key === keyA, true);
+    const savedB = harness.controller.saveModelConnection({
+      ...payload,
+      id: connectionId,
+      apiKey: keyB,
+    });
+    assert.equal(savedB.savedKey, true);
+    const secondOpen = harness.controller.getModelCredential(connectionId);
+    assert.equal(secondOpen.key === keyB, true);
+    assert.equal(secondOpen.key === keyA, false);
+    const encrypted = fs.readFileSync(harness.credentialStorePath, 'utf8');
+    assert.equal(encrypted.includes(keyA), false);
+    assert.equal(encrypted.includes(keyB), false);
+
+    assert.equal((await harness.controller.retryModelAccess()).ok, true);
+    const manager = harness.controller.getManager();
+    const created = manager.create('credential-b');
+    assert.equal(created.ok, true);
+    assert.equal(manager.registry.get(created.id).modelSnapshot.connectionId, connectionId);
+    await manager.current().startTurn('verify credential');
+
+    assert.equal(server.requests.length, 1);
+    assert.equal(server.requests[0].headers.authorization === `Bearer ${keyB}`, true);
+    assert.equal(server.requests[0].headers.authorization === `Bearer ${keyA}`, false);
+  } finally {
+    await closeHarness(harness, server);
+  }
+});
+
+test('environment override is explicit while the connection key remains editable', async () => {
+  const server = await startFakeModel(() => textReply('environment applied'));
+  const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
+  const storedKey = 'fake-stored-key';
+  const environmentKey = 'fake-environment-key';
+
+  try {
+    harness.env.MAKO_API_KEY = environmentKey;
+    assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.READY);
+    const connection = harness.controller.getModelConnections().connections[0];
+    const saved = harness.controller.saveModelConnection({
+      id: connection.id,
+      name: connection.name,
+      baseUrl: server.baseUrl,
+      model: 'fake-model',
+      reasoningEffortSupport: connection.reasoningEffortSupport,
+      apiKey: storedKey,
+    });
+    assert.equal(saved.savedKey, true);
+    assert.match(saved.warning, /环境变量/);
+
+    const edited = harness.controller.getModelCredential(connection.id);
+    assert.equal(edited.envOverride, true);
+    assert.equal(edited.key === storedKey, true);
+    const listed = harness.controller.getModelConnections().connections[0];
+    assert.equal(listed.credentialStatus.source, 'env');
+
+    const manager = harness.controller.getManager();
+    const created = manager.create('environment-override');
+    assert.equal(created.ok, true);
+    await manager.current().startTurn('verify environment override');
+    assert.equal(server.requests.length, 1);
+    assert.equal(server.requests[0].headers.authorization === `Bearer ${environmentKey}`, true);
+    assert.equal(server.requests[0].headers.authorization === `Bearer ${storedKey}`, false);
+  } finally {
+    delete harness.env.MAKO_API_KEY;
+    await closeHarness(harness, server);
+  }
+});
+
 test('saving while a turn runs leaves the engine intact; idle retry rebuilds and replays the goal', async () => {
   let release;
   const hold = new Promise((resolve) => {

@@ -71,28 +71,33 @@ function saveModelConnection({ loaded, configPath, payload, credentials, reload 
   const connections = current.slice();
   if (index < 0) connections.push(connection);
   else connections[index] = connection;
+  const isNew = index < 0;
   try {
     updateModelConnectionsConfig(configPath, {
       connections,
-      currentId: loaded.config.current_model_connection_id,
+      currentId: isNew ? id : loaded.config.current_model_connection_id,
     });
   } catch (error) {
     return { ok: false, message: '保存连接失败：' + error.message };
   }
-  const replacement = typeof payload.replacementKey === 'string'
-    ? payload.replacementKey.trim()
+  const apiKey = typeof payload.apiKey === 'string'
+    ? payload.apiKey.trim()
     : '';
   let credentialResult = { ok: true, saved: false };
-  if (replacement) credentialResult = credentials.save(replacement, connection.credential_ref);
+  if (apiKey) credentialResult = credentials.save(apiKey, connection.credential_ref);
   const next = reload();
+  const envOverride = credentials.describe(connection.credential_ref).source === 'env';
   return {
     ok: true,
     connection: connectionView(connection, credentials),
     loaded: next,
+    currentId: next.config.current_model_connection_id,
+    becameCurrent: isNew,
     savedKey: credentialResult.saved === true,
-    skippedEnv: credentialResult.skipped === 'env-preferred',
     ...(credentialResult.ok === false
       ? { warning: credentialResult.message || '连接已保存，但凭证未更新' }
+      : credentialResult.saved && envOverride
+        ? { warning: '密钥已安全保存；当前运行仍使用环境变量 MAKO_API_KEY' }
       : {}),
   };
 }

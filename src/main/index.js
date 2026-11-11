@@ -175,6 +175,7 @@ function registerIpc() {
   handle('mako:model-access-retry', () => controller.retryModelAccess());
   handle('mako:model-access-reveal', (target) => revealModelAccess(target));
   handle('mako:model-connections-list', () => controller.getModelConnections());
+  handle('mako:model-connections-read-credential', (id) => controller.getModelCredential(id));
   handle('mako:model-connections-save', (payload) => controller.saveModelConnection(payload));
   handle('mako:model-connections-delete', (id) => controller.deleteModelConnection(id));
   handle('mako:model-connections-set-current', (id) => controller.setCurrentModelConnection(id));

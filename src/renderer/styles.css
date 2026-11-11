@@ -1011,7 +1011,8 @@ select:focus-visible {
   margin-top: 14px;
 }
 
-.model-field > span {
+.model-field > span,
+.model-field > label {
   color: var(--muted);
   font-size: 12px;
 }
@@ -1227,7 +1228,27 @@ select:focus-visible {
 
 .model-key-toggle {
   flex: 0 0 auto;
-  padding: 0 12px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--panel-strong);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.model-key-toggle:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.model-key-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
 }
 
 .model-key-hint {

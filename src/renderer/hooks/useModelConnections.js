@@ -43,6 +43,7 @@ export function useModelConnections({ onNotice }) {
   return {
     ...view,
     refresh,
+    readCredential: (id) => window.mako.readModelCredential(id),
     save: (payload) => mutate(() => window.mako.saveModelConnection(payload)),
     remove: (id) => mutate(() => window.mako.deleteModelConnection(id)),
     setCurrent: (id) => mutate(() => window.mako.setCurrentModelConnection(id)),

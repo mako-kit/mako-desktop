@@ -9,7 +9,7 @@
 首版必须形成以下闭环：
 
 1. 设置菜单始终有“模型连接”入口，应用正常运行时也可进入；
-2. 用户可创建、编辑、删除、设为当前多套连接，key 永不回显；
+2. 用户可创建、编辑、删除、设为当前多套连接；key 只在受控连接编辑器内按连接解密回填，普通状态与会话数据永不携带；
 3. 用户主动点击后，main 只用 `GET {normalized_base_url}/models` 获取模型列表，列表可选、手输始终可用；
 4. Composer 可选择当前会话的连接/模型与 `自动 / 低 / 中 / 高`，但活动回合中不热切换；
 5. 会话保存并展示实际使用的连接、模型、推理强度快照；
@@ -22,7 +22,7 @@
 现有实现继续复用：
 
 - `config.js` 对 URL/model 的校验、未知字段保留和 JSON 原子写；
-- `credentials.js` 的环境变量优先、key 不回显和统一脱敏边界；现有明文 auth 文件方案必须替换，不能复用为新存储；
+- `credentials.js` 的环境变量优先、受控编辑回填和统一脱敏边界；现有明文 auth 文件方案必须替换，不能复用为新存储；
 - Electron main 独占文件、网络、凭证和 C ABI，preload 只暴露窄 IPC，renderer 不接触文件系统或 engine 句柄；
 - `SessionManager` 的单活动 Session、busy 时禁止切换、idle 后安全重建和 host tools 重注册；
 - 现有错误卡、notice、SessionPanel、Composer、设置弹层及 light/dark 视觉语言。
@@ -146,7 +146,7 @@
 
 ### 4.2 key 生命周期与状态
 
-已有 key 永不回填或掩码展示。用户只能留空保持、输入新值替换，或明确点击“删除已保存凭证”。replacement key 只存在于 renderer 表单局部 state 和一次 IPC 输入；main 立即加密或用于本次 `/models` 请求，完成后释放引用。JavaScript 字符串无法保证物理清零，因此实现必须避免额外复制、序列化、日志和长生命周期缓存，不能宣称已零化内存。
+已有 key 只通过专用读取 IPC 回填到当前连接编辑表单，默认以密码黑点显示，用户可用眼睛按钮切换明文；关闭面板或切换连接立即清空上一连接的 renderer 局部值。该值不得进入连接列表、普通状态 DTO、session、事件、日志或错误。JavaScript 字符串无法保证物理清零，因此实现必须避免额外复制、序列化、日志和长生命周期缓存，不能宣称已零化内存。
 
 UI/IPC 只返回以下状态：
 
@@ -167,7 +167,7 @@ config 与密文 store 不是一个可原子提交的文件，跨文件操作使
 非空 MAKO_API_KEY > 该 connection credential_ref 的 safeStorage key > missing
 ```
 
-环境变量存在时，所有连接行、编辑表单和 Composer 状态都显示“实际使用 MAKO_API_KEY；安全存储中的凭证当前不生效”。替换与删除按钮禁用；base URL、模型和名称仍可编辑。模型列表请求与 engine 创建使用同一个解析结果和同一个 `credentialSource` 标签。
+环境变量存在时，所有连接行、编辑表单和 Composer 状态都显示“实际使用 MAKO_API_KEY；安全存储中的凭证当前不生效”。连接编辑器仍允许查看、保存或删除该连接自己的 safeStorage 值，但保存结果必须明确提示当前 engine 仍使用环境变量。模型列表请求与 engine 创建使用同一个解析结果和同一个 `credentialSource` 标签。
 
 desktop 只读取环境变量值到宿主内存，然后直接传给显式 per-engine C ABI；禁止临时设置、覆盖或恢复 `process.env.MAKO_API_KEY`，禁止让不同 engine 通过共享进程环境取 key。所有 create/load/recover 路径都遵守这一点。
 
@@ -182,14 +182,15 @@ main 是唯一连接、凭证、网络、session snapshot 和 engine 生命周�
 | Channel | 输入 | 安全输出/行为 |
 | --- | --- | --- |
 | `mako:model-connections-list` | 无 | 连接元数据、current ID、credential/backend status、env override 状态；无 key |
-| `mako:model-connections-save` | `id? / name / baseUrl / model / replacementKey?` | 创建或更新；key 只作为本次 IPC 输入，不回传 |
+| `mako:model-connections-read-credential` | `id` | 仅供已打开的受控连接编辑器读取该连接 safeStorage 值；不返回环境变量值 |
+| `mako:model-connections-save` | `id? / name / baseUrl / model / apiKey?` | 创建或更新；新建连接同时成为新会话默认，响应不回传 key |
 | `mako:model-connections-delete` | `id` | 拒绝 current、最后一条或仍被 session 引用的连接 |
 | `mako:model-connections-set-current` | `id` | 只改变新会话默认值，不触碰已有 session/engine |
-| `mako:model-connections-delete-credential` | `id` | 删除保存值；env override 存在时禁用 |
-| `mako:model-connections-fetch-models` | `id? / baseUrl / replacementKey?` | 只返回安全模型 ID、warning、status、fetchedAt |
+| `mako:model-connections-delete-credential` | `id` | 删除该连接的 safeStorage 值；不改变环境变量 |
+| `mako:model-connections-fetch-models` | `id? / baseUrl / apiKey?` | 只返回安全模型 ID、warning、status、fetchedAt |
 | `mako:sessions-model-settings` | `sessionId / connectionId / model / reasoningEffort` | connection 变更按安全重建应用；model/reasoning 只在正式 per-run 接口可用后作用于下一条消息 |
 
-`save` 支持未保存的新连接表单；`fetch-models` 因而也必须支持 draft `baseUrl + replacementKey`。凭证选择顺序为：本次表单输入 key（仅当没有 env override 且 secure store 可用）→ safeStorage 解密出的该连接 key；新连接没有输入 key时返回 `missing_key`，不借用别的连接凭证。secure store 不可用时 replacement key 输入整体禁用，`/models` 也只允许环境变量来源。
+`save` 支持未保存的新连接表单；`fetch-models` 因而也必须支持 draft `baseUrl + apiKey`。无环境变量覆盖时，凭证选择顺序为：本次表单输入 key → safeStorage 解密出的该连接 key；新连接没有输入 key 时返回 `missing_key`，不借用别的连接凭证。环境变量覆盖时，表单 key 仍写入 safeStorage，但 `/models` 与 engine 使用环境变量并明确展示实际来源。secure store 不可用时 key 输入整体禁用，`/models` 只允许环境变量来源。
 
 main 向 renderer 发布的 session view 增加 `modelSnapshot`，run 被接受时再发 `model-snapshot` 消息供当前时间线绑定。不得把 key、Authorization header、原始响应 body、完整 provider 错误、解密值或密文内容放进任何消息。
 
@@ -253,10 +254,10 @@ OpenAI 官方 `List models` 契约为 `GET /models`，Bearer 认证，响应主�
 
 - 左侧/上方连接列表：名称、当前标记、base host、model、凭证状态；
 - 创建、编辑、删除、设为当前；
-- 编辑表单：名称、base URL、模型 combobox、replacement key；
+- 编辑表单：名称、base URL、模型 combobox、API Key 密码/明文切换；
 - “刷新模型列表”按钮及 `fetchedAt/warning/error`；
 - safeStorage 后端状态及环境变量 override 的醒目但非危险提示；
-- 保存/取消；已有 key 只显示“已配置”，不显示前后缀。
+- 保存/取消；已有 key 在当前受控编辑表单内回填，默认显示为密码黑点。
 
 模型控件是可输入 combobox：成功列表用于选择，用户随时可以输入任意非空 model。空列表、请求失败或 provider 不支持时不降级为不可编辑 select。
 

@@ -50,12 +50,31 @@ test('environment wins without reading a broken encrypted store', () => {
   }
 });
 
+test('environment override remains effective while an editable key is saved separately', () => {
+  const item = fixture();
+  try {
+    const credentials = item.credentials({ env: { MAKO_API_KEY: 'environment-key' } });
+    const saved = credentials.save('connection-key', 'connection:editable');
+    assert.equal(saved.saved, true);
+    assert.equal(
+      credentials.readStored('connection:editable').key === 'connection-key',
+      true,
+    );
+    assert.equal(credentials.resolve('connection:editable').source, 'env');
+    assert.equal(credentials.resolve('connection:editable').key === 'environment-key', true);
+    assert.equal(fs.readFileSync(item.storePath, 'utf8').includes('connection-key'), false);
+  } finally {
+    item.cleanup();
+  }
+});
+
 test('safeStorage ciphertext is persisted without plaintext and can be replaced', () => {
   const item = fixture();
   try {
     const credentials = item.credentials();
     assert.deepEqual(credentials.save('first-secret'), { ok: true, saved: true });
     assert.deepEqual(credentials.resolve(), { key: 'first-secret', source: 'secure-store' });
+    assert.deepEqual(credentials.readStored(), { key: 'first-secret', source: 'secure-store' });
     let raw = fs.readFileSync(item.storePath, 'utf8');
     assert.equal(raw.includes('first-secret'), false);
     assert.equal(fs.statSync(item.storePath).mode & 0o777, 0o600);

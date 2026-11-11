@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld(
     retryModelAccess: () => ipcRenderer.invoke('mako:model-access-retry'),
     revealModelAccess: (target) => ipcRenderer.invoke('mako:model-access-reveal', target),
     listModelConnections: () => ipcRenderer.invoke('mako:model-connections-list'),
+    readModelCredential: (id) => ipcRenderer.invoke('mako:model-connections-read-credential', id),
     saveModelConnection: (payload) => ipcRenderer.invoke('mako:model-connections-save', payload),
     deleteModelConnection: (id) => ipcRenderer.invoke('mako:model-connections-delete', id),
     setCurrentModelConnection: (id) => ipcRenderer.invoke('mako:model-connections-set-current', id),
