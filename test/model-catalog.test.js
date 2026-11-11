@@ -35,6 +35,42 @@ test('GET /models uses bearer auth, de-duplicates ids, and preserves provider or
   assert.equal('body' in calls[0].options, false);
 });
 
+test('a complete chat endpoint uses the sibling models endpoint', async () => {
+  let requestedUrl = '';
+  const result = await fetchModelCatalog({
+    baseUrl: 'https://api.example/v1/chat/completions/',
+    apiKey: 'catalog-secret',
+    fetchImpl: async (url) => {
+      requestedUrl = url;
+      return response(200, { object: 'list', data: [] });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(requestedUrl, 'https://api.example/v1/models');
+});
+
+test('invalid URL components are rejected before a model-list request without echoing them', async () => {
+  for (const baseUrl of [
+    'https://private-user:private-password@api.example/v1',
+    'https://api.example/v1?private-query',
+    'https://api.example/v1?',
+    'https://api.example/v1#private-fragment',
+    'https://api.example/v1#',
+  ]) {
+    let called = false;
+    const result = await fetchModelCatalog({
+      baseUrl,
+      apiKey: 'catalog-secret',
+      fetchImpl: async () => {
+        called = true;
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(called, false);
+    assert.equal(result.message.includes('private-'), false);
+  }
+});
+
 test('missing key never performs a request', async () => {
   let called = false;
   const result = await fetchModelCatalog({

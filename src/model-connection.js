@@ -1,29 +1,21 @@
 'use strict';
 
 const { redact, truncate } = require('./redaction');
+const { chatCompletionsUrl } = require('./provider-endpoints.mjs');
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_BODY_CHARS = 2048;
 const MAX_MESSAGE_CHARS = 512;
 
 function normalizeChatCompletionsUrl(baseUrl) {
-  const value = typeof baseUrl === 'string' ? baseUrl.trim() : '';
-  if (!value) {
-    throw new Error('base_url 不能为空');
-  }
-  let parsed;
   try {
-    parsed = new URL(value);
-  } catch (_err) {
-    throw new Error('base_url 不是合法 URL');
+    return chatCompletionsUrl(baseUrl);
+  } catch (error) {
+    if (/non-empty/.test(error.message)) throw new Error('base_url 不能为空');
+    if (/valid URL/.test(error.message)) throw new Error('base_url 不是合法 URL');
+    if (/http or https/.test(error.message)) throw new Error('base_url 只允许 http:// 或 https://');
+    throw error;
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('base_url 只允许 http:// 或 https://');
-  }
-  const withoutTrailingSlash = value.replace(/\/+$/, '');
-  return withoutTrailingSlash.endsWith('/chat/completions')
-    ? withoutTrailingSlash
-    : `${withoutTrailingSlash}/chat/completions`;
 }
 
 async function readLimitedBody(response, limit = MAX_BODY_CHARS) {

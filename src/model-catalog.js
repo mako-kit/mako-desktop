@@ -1,6 +1,6 @@
 'use strict';
 
-const { normalizeBaseUrl } = require('./config');
+const { modelsUrl } = require('./provider-endpoints.mjs');
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 1_048_576;
@@ -50,7 +50,7 @@ async function fetchModelCatalog({
   }
   let url;
   try {
-    url = normalizeBaseUrl(baseUrl) + '/models';
+    url = modelsUrl(baseUrl);
   } catch (error) {
     return { ok: false, kind: 'invalid_response', status: null, models: [], warnings: [], message: error.message };
   }

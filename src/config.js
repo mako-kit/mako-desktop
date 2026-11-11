@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { normalizeBaseUrl } = require('./provider-endpoints.mjs');
 const { writeJsonAtomic } = require('./json-file');
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
@@ -91,23 +92,6 @@ function assertApiKeyField(config) {
       `config field api_key must be exactly "${API_KEY_PLACEHOLDER}"; use secure credential storage or MAKO_API_KEY`,
     );
   }
-}
-
-function normalizeBaseUrl(value, field = 'base_url') {
-  const trimmed = typeof value === 'string' ? value.trim() : '';
-  if (!trimmed) {
-    throw new Error(`config field ${field} must be a non-empty URL`);
-  }
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch (_err) {
-    throw new Error(`config field ${field} must be a valid URL`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`config field ${field} must use http or https`);
-  }
-  return trimmed.replace(/\/+$/, '');
 }
 
 function normalizeModel(value) {

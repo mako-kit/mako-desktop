@@ -206,6 +206,17 @@ test('the model access panel reloads the saved key and clears it on close', () =
   assert.equal(panel.includes('process.env'), false);
 });
 
+test('the model editor explains its API-root contract and previews the actual endpoints', () => {
+  const panel = read('src', 'renderer', 'components', 'ModelAccessPanel.jsx');
+  assert.match(panel, /API 基础地址（Base URL）/);
+  assert.match(panel, /https:\/\/api\.example\.com\/v1/);
+  assert.match(panel, /不会自动补 \/v1/);
+  assert.match(panel, /chatCompletionsUrl\(form\.baseUrl\)/);
+  assert.match(panel, /modelsUrl\(form\.baseUrl\)/);
+  assert.match(panel, /聊天请求/);
+  assert.match(panel, /模型列表/);
+});
+
 test('destructive model-connection actions share a cancel-first confirmation', () => {
   const panel = read('src', 'renderer', 'components', 'ModelAccessPanel.jsx');
   const confirm = read('src', 'renderer', 'components', 'DestructiveConfirmDialog.jsx');

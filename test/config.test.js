@@ -287,6 +287,22 @@ test('updateModelConfig rejects invalid fields without touching the file', () =>
       () => updateModelConfig(fixture.configPath, { baseUrl: 'https://ok.example', model: '   ' }),
       /model/,
     );
+    for (const baseUrl of [
+      'https://private-user:private-password@ok.example/v1',
+      'https://ok.example/v1?private-query',
+      'https://ok.example/v1?',
+      'https://ok.example/v1#private-fragment',
+      'https://ok.example/v1#',
+    ]) {
+      assert.throws(
+        () => updateModelConfig(fixture.configPath, { baseUrl, model: 'next' }),
+        (error) => {
+          assert.match(error.message, /must not include/);
+          assert.equal(error.message.includes('private-'), false);
+          return true;
+        },
+      );
+    }
     assert.equal(fs.readFileSync(fixture.configPath, 'utf8'), before);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });

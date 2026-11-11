@@ -28,6 +28,12 @@ test('normalizes chat completions URLs without guessing provider paths', () => {
   assert.throws(() => normalizeChatCompletionsUrl(''), /不能为空/);
   assert.throws(() => normalizeChatCompletionsUrl('ftp://example.test'), /http/);
   assert.throws(() => normalizeChatCompletionsUrl('not a url'), /合法 URL/);
+  assert.throws(
+    () => normalizeChatCompletionsUrl('https://user:password@example.test/v1'),
+    /credentials/,
+  );
+  assert.throws(() => normalizeChatCompletionsUrl('https://example.test/v1?query'), /query/);
+  assert.throws(() => normalizeChatCompletionsUrl('https://example.test/v1#fragment'), /fragment/);
 });
 
 test('sends only the minimal OpenAI-compatible request and no project context', async () => {

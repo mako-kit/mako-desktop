@@ -185,6 +185,7 @@ input,
 .confirm-facts dd,
 .queue-goal,
 .model-path-row code,
+.model-endpoint-preview code,
 .model-feedback,
 .error-detail,
 .diagnostic-banner details {
@@ -1101,6 +1102,47 @@ select:focus-visible {
 .model-catalog-row span {
   color: var(--muted);
   font-size: 11px;
+}
+
+.model-base-url-hint,
+.model-endpoint-invalid {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.model-endpoint-invalid {
+  color: var(--danger);
+}
+
+.model-endpoint-preview {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--event-subtle-bg);
+}
+
+.model-endpoint-preview div {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.model-endpoint-preview span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.model-endpoint-preview code {
+  min-width: 0;
+  color: var(--text);
+  font: 11px/1.5 'SFMono-Regular', Consolas, monospace;
+  overflow-wrap: anywhere;
 }
 
 .connection-actions {

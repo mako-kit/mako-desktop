@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { chatCompletionsUrl, modelsUrl } from '../../provider-endpoints.mjs';
 import DestructiveConfirmDialog from './DestructiveConfirmDialog.jsx';
 
 const EMPTY_FORM = {
@@ -58,6 +59,16 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
     () => view.connections.find((connection) => connection.id === form.id) || null,
     [form.id, view.connections],
   );
+  const endpointPreview = useMemo(() => {
+    try {
+      return {
+        chat: chatCompletionsUrl(form.baseUrl),
+        models: modelsUrl(form.baseUrl),
+      };
+    } catch (_error) {
+      return null;
+    }
+  }, [form.baseUrl]);
 
   useEffect(() => {
     if (!open) {
@@ -238,7 +249,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
         <header className="model-access-header">
           <div>
             <h2 id="model-access-title">模型连接</h2>
-            <p className="model-access-subtitle">管理 OpenAI-compatible 端点；密钥由系统安全存储保护。</p>
+            <p className="model-access-subtitle">管理 OpenAI 兼容的 Chat Completions 连接；密钥由系统安全存储保护。</p>
           </div>
           <button className="icon-button model-access-close" type="button" aria-label="关闭" onClick={closePanel}>×</button>
         </header>
@@ -269,9 +280,26 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
               <input value={form.name} disabled={Boolean(pending)} onChange={(event) => update('name', event.target.value)} />
             </label>
             <label className="model-field">
-              <span>接口地址</span>
-              <input value={form.baseUrl} disabled={Boolean(pending)} spellCheck={false} onChange={(event) => update('baseUrl', event.target.value)} />
+              <span>API 基础地址（Base URL）</span>
+              <input
+                value={form.baseUrl}
+                disabled={Boolean(pending)}
+                spellCheck={false}
+                placeholder="https://api.example.com/v1"
+                onChange={(event) => update('baseUrl', event.target.value)}
+              />
             </label>
+            <p className="model-base-url-hint">
+              填写服务提供的 API 基础地址，例如 https://api.example.com/v1；下方显示实际请求地址。不会自动补 /v1。
+            </p>
+            {endpointPreview ? (
+              <div className="model-endpoint-preview" aria-label="实际请求地址">
+                <div><span>聊天请求</span><code>{endpointPreview.chat}</code></div>
+                <div><span>模型列表</span><code>{endpointPreview.models}</code></div>
+              </div>
+            ) : form.baseUrl.trim() ? (
+              <p className="model-endpoint-invalid">请输入不含凭证、查询参数或片段的 http(s) 地址。</p>
+            ) : null}
             <label className="model-field">
               <span>模型</span>
               <input list="connection-model-options" value={form.model} disabled={Boolean(pending)} spellCheck={false} onChange={(event) => update('model', event.target.value)} />

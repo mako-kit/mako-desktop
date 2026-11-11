@@ -63,6 +63,7 @@
 - `id` 是稳定、不透明的 UUID；名称不是主键，重命名不改变 ID 或 credential reference；
 - `name` trim 后非空，首版按 Unicode case-fold 后唯一，避免菜单中出现不可区分的同名项；
 - `base_url` 必须是 `http` 或 `https`，拒绝 userinfo、query、fragment，保留用户给出的 path，只移除末尾 `/`；本地 OpenAI-compatible 服务仍可使用 `http`；
+- `base_url` 推荐填写 API 基础地址；为兼容既有连接，若其 path 已以 `/chat/completions` 结尾，生成请求直接使用该地址，模型目录则移除该后缀后追加 `/models`，不得迁移或改写已保存值；
 - `model` trim 后非空；从列表选择和手工输入最终都写同一个字符串字段；
 - `credential_ref` 只允许 desktop 生成的 `connection:<id>`，不得接受 renderer 任意指定，也不得包含 secret；
 - 至少保留一条连接；删除当前连接前必须先把另一条设为当前；
@@ -205,12 +206,12 @@ main 向 renderer 发布的 session view 增加 `modelSnapshot`，run 被接受�
 请求固定为：
 
 ```http
-GET {normalized_base_url}/models
+GET {derived_models_url}
 Accept: application/json
 Authorization: Bearer <resolved key>
 ```
 
-- `normalized_base_url` 使用第 3.1 节规则；用户输入的是 API root，desktop 只追加字面量 `/models`；
+- `derived_models_url` 使用第 3.1 节规则：通常在规范化后的 API 基础地址追加字面量 `/models`；兼容完整 Chat Completions 地址时，先移除末尾 `/chat/completions` 再追加；
 - 不探测 `/v1/models`、供应商私有路径或其它候选路径，不根据域名猜 provider；
 - 无 body，不调用 `chat/completions`、`responses` 或任何生成接口，不将其称为付费连接测试；
 - 默认超时 10 秒，响应体上限 1 MiB，超限立即中止；
@@ -255,6 +256,7 @@ OpenAI 官方 `List models` 契约为 `GET /models`，Bearer 认证，响应主�
 - 左侧/上方连接列表：名称、当前标记、base host、model、凭证状态；
 - 创建、编辑、删除、设为当前；
 - 编辑表单：名称、base URL、模型 combobox、API Key 密码/明文切换；
+- base URL 字段说明当前仅支持 OpenAI 兼容 Chat Completions，并按当前草稿实时展示聊天与模型列表的实际请求地址；
 - “刷新模型列表”按钮及 `fetchedAt/warning/error`；
 - safeStorage 后端状态及环境变量 override 的醒目但非危险提示；
 - 保存/取消；已有 key 在当前受控编辑表单内回填，默认显示为密码黑点。
