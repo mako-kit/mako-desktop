@@ -292,14 +292,17 @@ function createWindow() {
 }
 
 function showWindow() {
-  if (window) {
-    if (window.isMinimized()) {
-      window.restore();
-    }
-    window.focus();
-    return;
+  if (!window) {
+    createWindow();
   }
-  createWindow();
+  if (window.isMinimized()) {
+    window.restore();
+  }
+  window.show();
+  if (process.platform === 'darwin') {
+    app.focus({ steal: true });
+  }
+  window.focus();
 }
 
 function quitAfterCleanup() {
@@ -317,18 +320,29 @@ function quitAfterCleanup() {
     .finally(() => app.quit());
 }
 
-if (!app.requestSingleInstanceLock()) {
+const singleInstanceAcquired = app.requestSingleInstanceLock();
+
+if (!singleInstanceAcquired) {
+  console.warn(
+    '[mako] 已有实例正在运行；已请求激活现有窗口。若要运行当前代码，请先退出已有实例后重试。',
+  );
   app.quit();
 } else {
   app.on('second-instance', showWindow);
 
-  app.whenReady().then(() => {
-    controller = createRuntimeController();
-    registerIpc();
-    createWindow();
-    boot();
-    app.on('activate', showWindow);
-  });
+  app.whenReady()
+    .then(() => {
+      controller = createRuntimeController();
+      registerIpc();
+      createWindow();
+      boot();
+      app.on('activate', showWindow);
+    })
+    .catch((err) => {
+      const message = err && err.message ? err.message : String(err);
+      console.error(`[mako] 启动失败：${message}`);
+      app.exit(1);
+    });
 
   app.on('before-quit', (event) => {
     if (shuttingDown) {

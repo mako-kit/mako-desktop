@@ -79,6 +79,11 @@ test('the desktop process enforces one owner per taskdir', () => {
   const main = read('src', 'main', 'index.js');
   assert.ok(main.includes('app.requestSingleInstanceLock()'));
   assert.ok(main.includes("app.on('second-instance'"));
+  assert.match(main, /已有实例正在运行/);
+  assert.match(main, /window\.show\(\)/);
+  assert.match(main, /app\.focus\(\{ steal: true \}\)/);
+  assert.match(main, /启动失败/);
+  assert.match(main, /app\.exit\(1\)/);
 });
 
 test('the renderer follows the electron-vite entry layout', () => {
