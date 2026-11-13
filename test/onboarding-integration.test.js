@@ -38,14 +38,16 @@ function writeConfig(configPath, root, overrides = {}) {
   return config;
 }
 
-function makeHarness({ root, config = {} } = {}) {
+function makeHarness({ root, config = {}, initializeConfig = true } = {}) {
   const base = root || tempRoot();
   const configPath = path.join(base, 'mako.config.json');
   const authPath = path.join(base, 'auth.json');
   const env = {};
   const messages = [];
   let bindingCreations = 0;
-  writeConfig(configPath, base, config);
+  if (initializeConfig || !fs.existsSync(configPath)) {
+    writeConfig(configPath, base, config);
+  }
 
   const safeStorage = {
     isEncryptionAvailable: () => true,
@@ -160,11 +162,12 @@ test('missing credential blocks runtime; saving encrypted credentials enables a 
   }
 });
 
-test('saved connection key survives editor reload and authenticates a new session', async () => {
+test('saved connection key survives editor reload, new sessions, and application restart', async () => {
   const server = await startFakeModel(() => textReply('credential applied'));
   const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
   const keyA = 'fake-editor-key-a';
   const keyB = 'fake-editor-key-b';
+  let restarted = null;
 
   try {
     assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.NEEDS_CREDENTIAL);
@@ -178,6 +181,8 @@ test('saved connection key survives editor reload and authenticates a new sessio
     const savedA = harness.controller.saveModelConnection({ ...payload, apiKey: keyA });
     assert.equal(savedA.savedKey, true);
     assert.equal(savedA.becameCurrent, true);
+    assert.equal(savedA.applied, true);
+    assert.equal(harness.controller.state().runtimeState, RUNTIME_STATES.READY);
     const connectionId = savedA.connection.id;
     assert.equal(harness.controller.getModelConnections().currentId, connectionId);
     const firstOpen = harness.controller.getModelCredential(connectionId);
@@ -199,7 +204,7 @@ test('saved connection key survives editor reload and authenticates a new sessio
     assert.equal(encrypted.includes(keyA), false);
     assert.equal(encrypted.includes(keyB), false);
 
-    assert.equal((await harness.controller.retryModelAccess()).ok, true);
+    assert.equal(harness.controller.ensureRuntimeForSubmit().ok, true);
     const manager = harness.controller.getManager();
     const created = manager.create('credential-b');
     assert.equal(created.ok, true);
@@ -209,8 +214,23 @@ test('saved connection key survives editor reload and authenticates a new sessio
     assert.equal(server.requests.length, 1);
     assert.equal(server.requests[0].headers.authorization === `Bearer ${keyB}`, true);
     assert.equal(server.requests[0].headers.authorization === `Bearer ${keyA}`, false);
+
+    await harness.controller.shutdown({ timeoutMs: 2000 });
+    restarted = makeHarness({ root: harness.root, initializeConfig: false });
+    assert.equal(restarted.controller.boot().runtimeState, RUNTIME_STATES.READY);
+    const restartedManager = restarted.controller.getManager();
+    const afterRestart = restartedManager.create('after-restart');
+    assert.equal(afterRestart.ok, true);
+    assert.equal(
+      restartedManager.registry.get(afterRestart.id).modelSnapshot.connectionId,
+      connectionId,
+    );
+    await restartedManager.current().startTurn('verify restart credential');
+    assert.equal(server.requests.length, 2);
+    assert.equal(server.requests[1].headers.authorization === `Bearer ${keyB}`, true);
+    assert.equal(server.requests[1].headers.authorization === `Bearer ${keyA}`, false);
   } finally {
-    await closeHarness(harness, server);
+    await closeHarness(restarted || harness, server);
   }
 });
 

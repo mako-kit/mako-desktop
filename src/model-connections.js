@@ -87,6 +87,19 @@ function saveModelConnection({ loaded, configPath, payload, credentials, reload 
   if (apiKey) credentialResult = credentials.save(apiKey, connection.credential_ref);
   const next = reload();
   const envOverride = credentials.describe(connection.credential_ref).source === 'env';
+  if (credentialResult.ok === false) {
+    return {
+      ok: false,
+      partial: true,
+      configSaved: true,
+      connection: connectionView(connection, credentials),
+      loaded: next,
+      currentId: next.config.current_model_connection_id,
+      becameCurrent: isNew,
+      savedKey: false,
+      message: `连接配置已保存，但 API Key 未保存：${credentialResult.message || '安全凭证写入失败'}`,
+    };
+  }
   return {
     ok: true,
     connection: connectionView(connection, credentials),
@@ -94,9 +107,7 @@ function saveModelConnection({ loaded, configPath, payload, credentials, reload 
     currentId: next.config.current_model_connection_id,
     becameCurrent: isNew,
     savedKey: credentialResult.saved === true,
-    ...(credentialResult.ok === false
-      ? { warning: credentialResult.message || '连接已保存，但凭证未更新' }
-      : credentialResult.saved && envOverride
+    ...(credentialResult.saved && envOverride
         ? { warning: '密钥已安全保存；当前运行仍使用环境变量 MAKO_API_KEY' }
       : {}),
   };

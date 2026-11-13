@@ -158,7 +158,7 @@ UI/IPC 只返回以下状态：
 - `legacy-plaintext-detected`：发现旧 `auth.json`，但尚未安全迁移；
 - `unreadable`：密文文件、密文或解密过程无效。
 
-config 与密文 store 不是一个可原子提交的文件，跨文件操作使用明确的部分成功语义：保存连接时先原子写非敏感 config，再加密并原子替换 ciphertext；前者失败时不碰 store，后者失败时保留旧 ciphertext（新连接则保持 missing）并返回“连接已保存、凭证未更新”。删除时先移除 config 引用，再清理 ciphertext；清理失败的 orphan ciphertext 因 ID 永不复用而不可达，返回“连接已删除、密文待清理”，不能报告完整成功。
+config 与密文 store 不是一个可原子提交的文件，跨文件操作使用明确的部分成功语义：保存连接时先原子写非敏感 config，再加密、解密校验并原子替换 ciphertext；前者失败时不碰 store，后者失败时保留旧 ciphertext（新连接则保持 missing），返回 `ok=false / configSaved=true / savedKey=false` 和“连接配置已保存，但 API Key 未保存”，不能报告完整成功。删除时先移除 config 引用，再清理 ciphertext；清理失败的 orphan ciphertext 因 ID 永不复用而不可达，返回“连接已删除、密文待清理”，不能报告完整成功。
 
 ### 4.3 环境变量与内存传递
 
@@ -192,6 +192,8 @@ main 是唯一连接、凭证、网络、session snapshot 和 engine 生命周�
 | `mako:sessions-model-settings` | `sessionId / connectionId / model / reasoningEffort` | connection 变更按安全重建应用；model/reasoning 只在正式 per-run 接口可用后作用于下一条消息 |
 
 `save` 支持未保存的新连接表单；`fetch-models` 因而也必须支持 draft `baseUrl + apiKey`。无环境变量覆盖时，凭证选择顺序为：本次表单输入 key → safeStorage 解密出的该连接 key；新连接没有输入 key 时返回 `missing_key`，不借用别的连接凭证。环境变量覆盖时，表单 key 仍写入 safeStorage，但 `/models` 与 engine 使用环境变量并明确展示实际来源。secure store 不可用时 key 输入整体禁用，`/models` 只允许环境变量来源。
+
+应用因缺少凭据停在 `needs-credential` 时，连接与 key 成功保存并读回后由 main 立即完成正常 runtime 初始化，不要求用户再点一次重试；初始化失败必须区分“凭据已保存”和后续 runtime 错误。已有 runtime 的活动连接替换 key 时只标记待安全重建，不在运行中的回合或队列中途热切换。
 
 main 向 renderer 发布的 session view 增加 `modelSnapshot`，run 被接受时再发 `model-snapshot` 消息供当前时间线绑定。不得把 key、Authorization header、原始响应 body、完整 provider 错误、解密值或密文内容放进任何消息。
 

@@ -175,15 +175,20 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
     const wasNew = !form.id;
     const apiKey = form.apiKey.trim();
     const result = await run('save', () => actions.save(form));
-    if (result?.ok) {
-      setMessage(
-        result.warning || (wasNew && result.becameCurrent
+    if (!result) return;
+    if (result.connection) setForm(formFor(result.connection, apiKey));
+    if (!result.ok) {
+      setMessage(result.message || '连接或 API Key 保存失败');
+      return;
+    }
+    setMessage(
+      result.warning || (result.applied
+        ? '连接和 API Key 已保存，模型运行时已就绪'
+        : wasNew && result.becameCurrent
           ? '连接已保存，并设为新会话默认'
           : '连接已保存'),
-      );
-      if (result.connection) setForm(formFor(result.connection, apiKey));
-      setShowKey(false);
-    }
+    );
+    setShowKey(false);
   }
 
   async function refreshModels() {

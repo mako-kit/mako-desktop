@@ -89,6 +89,28 @@ test('safeStorage ciphertext is persisted without plaintext and can be replaced'
   }
 });
 
+test('failed encryption verification preserves the previously stored credential', () => {
+  const item = fixture();
+  try {
+    const credentials = item.credentials();
+    assert.equal(credentials.save('first-secret').saved, true);
+    const before = fs.readFileSync(item.storePath, 'utf8');
+    const broken = item.credentials({
+      safeStorage: {
+        ...item.safeStorage,
+        decryptString: () => 'not-the-encrypted-value',
+      },
+    });
+
+    const failed = broken.save('second-secret');
+    assert.equal(failed.ok, false);
+    assert.equal(fs.readFileSync(item.storePath, 'utf8'), before);
+    assert.deepEqual(credentials.resolve(), { key: 'first-secret', source: 'secure-store' });
+  } finally {
+    item.cleanup();
+  }
+});
+
 test('Linux basic_text and unknown backends fail closed', () => {
   for (const backend of ['basic_text', 'unknown']) {
     const item = fixture();

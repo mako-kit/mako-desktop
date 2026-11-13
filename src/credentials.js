@@ -103,6 +103,9 @@ function createCredentials({
       return { ok: false, source: 'secure-store-unavailable', message: '系统安全凭证存储不可用' };
     }
     const encrypted = safeStorage.encryptString(key);
+    const ciphertext = encrypted.toString('base64');
+    const verified = safeStorage.decryptString(Buffer.from(ciphertext, 'base64'));
+    if (verified !== key) throw new Error('credential verification failed');
     const store = readStore(storePath);
     const next = {
       ...store,
@@ -110,15 +113,11 @@ function createCredentials({
         ...store.credentials,
         [credentialRef]: {
           scheme: 'electron-safe-storage-v1',
-          ciphertext: encrypted.toString('base64'),
+          ciphertext,
         },
       },
     };
     writeStore(next);
-    const verified = safeStorage.decryptString(
-      Buffer.from(next.credentials[credentialRef].ciphertext, 'base64'),
-    );
-    if (verified !== key) throw new Error('credential verification failed');
     return { ok: true, saved: true };
   }
 

@@ -126,3 +126,38 @@ test('delete protects current, last, and session-referenced connections', () => 
     item.cleanup();
   }
 });
+
+test('credential failure reports a partial save instead of claiming success', () => {
+  const item = fixture();
+  try {
+    const result = saveModelConnection({
+      loaded: item.reload(),
+      configPath: item.configPath,
+      payload: {
+        name: 'Needs Key',
+        baseUrl: 'https://key.example/v1',
+        model: 'model-key',
+        apiKey: 'must-not-be-accepted',
+      },
+      credentials: {
+        ...item.credentials,
+        save: () => ({
+          ok: false,
+          source: 'secure-store-unavailable',
+          message: '系统安全凭证存储不可用',
+        }),
+      },
+      reload: item.reload,
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.partial, true);
+    assert.equal(result.configSaved, true);
+    assert.equal(result.savedKey, false);
+    assert.match(result.message, /API Key 未保存/);
+    assert.equal(result.loaded.config.current_model_connection_id, result.connection.id);
+    assert.equal(JSON.stringify(result.loaded.config).includes('must-not-be-accepted'), false);
+  } finally {
+    item.cleanup();
+  }
+});

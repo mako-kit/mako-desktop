@@ -549,14 +549,32 @@ class RuntimeController {
       credentials: this.credentials,
       reload: () => this.reloadConfig(),
     });
-    if (result.ok && result.loaded) {
+    if (result.loaded && (result.ok || result.configSaved)) {
       this.loadedConfig = result.loaded;
       this.manager?.updateLoaded(this.loadedConfig);
-      if (result.savedKey) this.markCredentialChanged(result.connection?.id);
       this.publishSessions();
       this.publishState();
     }
-    return publicMutationResult(result);
+    let applied = false;
+    if (result.ok && result.savedKey) {
+      if (!this.manager && this.runtimeState === RUNTIME_STATES.NEEDS_CREDENTIAL) {
+        try {
+          this.createRuntime();
+          this.runtimeState = RUNTIME_STATES.READY;
+          this.runtimeStale = false;
+          this.startupIssue = null;
+          applied = true;
+          this.publishState();
+          this.publishSessions();
+        } catch (error) {
+          this.discardManager();
+          this.setRuntimeFatal('runtime-fatal', `凭证已保存，但运行时启动失败：${error.message}`);
+        }
+      } else {
+        this.markCredentialChanged(result.connection?.id);
+      }
+    }
+    return { ...publicMutationResult(result), applied };
   }
 
   deleteModelConnection(id) {

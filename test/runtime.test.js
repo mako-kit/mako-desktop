@@ -271,6 +271,61 @@ test('connection mutation IPC results do not expose the loaded desktop config', 
   }
 });
 
+test('saving the missing connection credential starts the runtime immediately', () => {
+  const harness = makeHarness({ key: null });
+  try {
+    assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.NEEDS_CREDENTIAL);
+    const current = harness.controller.getModelConnections().connections[0];
+    const result = harness.controller.saveModelConnection({
+      id: current.id,
+      name: current.name,
+      baseUrl: current.baseUrl,
+      model: current.model,
+      reasoningEffortSupport: current.reasoningEffortSupport,
+      apiKey: 'new-runtime-secret',
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.savedKey, true);
+    assert.equal(result.applied, true);
+    assert.equal(harness.controller.state().runtimeState, RUNTIME_STATES.READY);
+    assert.equal(harness.managerInstances.length, 1);
+    assert.deepEqual(harness.engineKeys, ['new-runtime-secret']);
+    assert.equal(JSON.stringify(result).includes('new-runtime-secret'), false);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('credential partial failure updates config state but keeps runtime blocked', () => {
+  const credentials = memoryCredentials({
+    key: null,
+    source: 'missing',
+    saveResult: { ok: false, message: '系统安全凭证存储不可用' },
+  });
+  const harness = makeHarness({ credentials });
+  try {
+    assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.NEEDS_CREDENTIAL);
+    const result = harness.controller.saveModelConnection({
+      name: 'Saved Metadata',
+      baseUrl: 'https://metadata.example/v1',
+      model: 'metadata-model',
+      apiKey: 'not-persisted',
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.configSaved, true);
+    assert.equal(result.savedKey, false);
+    assert.equal(result.applied, false);
+    assert.equal(harness.controller.state().runtimeState, RUNTIME_STATES.NEEDS_CREDENTIAL);
+    assert.equal(harness.managerInstances.length, 0);
+    assert.equal(harness.controller.getModelConnections().currentId, result.connection.id);
+    assert.equal(JSON.stringify(result).includes('not-persisted'), false);
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test('a runtime-fatal boot does not block saving model access', () => {
   const harness = makeHarness({ coreMissing: true });
   try {

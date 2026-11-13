@@ -201,6 +201,8 @@ test('the model access panel reloads the saved key and clears it on close', () =
   assert.match(panel, /setShowKey\(false\)/);
   assert.match(panel, /aria-pressed=\{showKey\}/);
   assert.match(panel, /form\.apiKey\.trim\(\)/);
+  assert.match(panel, /if \(!result\.ok\)/);
+  assert.match(panel, /result\.message \|\| '连接或 API Key 保存失败'/);
   assert.match(panel, /当前实际使用环境变量 MAKO_API_KEY/);
   assert.equal(panel.includes('api_key'), false);
   assert.equal(panel.includes('process.env'), false);

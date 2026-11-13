@@ -32,6 +32,7 @@ export function useModelConnections({ onNotice }) {
   async function mutate(action) {
     const result = await action();
     if (!result || result.ok === false) {
+      if (result?.configSaved) await refresh();
       if (result?.message) noticeRef.current(result.message);
       return result || { ok: false };
     }
