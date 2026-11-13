@@ -296,6 +296,19 @@ test('the composer selects configured model profiles and only shows declared rea
   assert.equal(composer.includes('credentialRef'), false);
 });
 
+test('assistant artifacts stay link-based without remote media or a 3D renderer', () => {
+  const item = read('src', 'renderer', 'components', 'EventItem.jsx');
+  const cards = read('src', 'renderer', 'components', 'ArtifactCards.jsx');
+  const links = read('src', 'renderer', 'lib', 'artifact-links.mjs');
+  assert.match(item, /<ArtifactCards text=\{item\.text\}/);
+  assert.match(cards, /远程图像链接；未在应用内下载/);
+  assert.match(cards, /外部模型文件；未在应用内伪装预览/);
+  assert.match(links, /MODEL_EXTENSIONS/);
+  assert.equal(cards.includes('<img'), false);
+  assert.equal(cards.includes('model-viewer'), false);
+  assert.equal(cards.includes('three'), false);
+});
+
 test('startup failures stay inside the shared chat column and keep errors structured', () => {
   const app = read('src', 'renderer', 'App.jsx');
   const styles = read('src', 'renderer', 'styles.css');

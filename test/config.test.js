@@ -241,6 +241,73 @@ test('loadConfig validates capability fields from the shared config', () => {
   }
 });
 
+test('validates and forwards explicit model context profiles to core', () => {
+  const fixture = makeHome();
+  const defaultProfile = {
+    effective_context_tokens: 16_384,
+    reserved_output_tokens: 2_048,
+    estimator_id: 'gateway-bytes-v1',
+    safety_margin_tokens: 256,
+  };
+  const modelProfile = {
+    effective_context_tokens: 32_768,
+    reserved_output_tokens: 4_096,
+    estimator_id: 'fake-model-v1',
+    safety_margin_tokens: 128,
+  };
+  fixture.write({
+    context_profile: defaultProfile,
+    model_context_profiles: { fake: modelProfile },
+  });
+  try {
+    const loaded = loadConfig({ userDataDir: '/tmp/user-data', env: {}, homeDir: fixture.home });
+    assert.deepEqual(loaded.config.context_profile, defaultProfile);
+    assert.deepEqual(loaded.config.model_context_profiles, { fake: modelProfile });
+    const core = toCoreConfig(loaded.config);
+    assert.deepEqual(core.context_profile, defaultProfile);
+    assert.deepEqual(core.model_context_profiles, { fake: modelProfile });
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('rejects malformed model context profiles before engine creation', () => {
+  const invalidProfiles = [
+    [{}, /effective_context_tokens/],
+    [{
+      effective_context_tokens: 8_192,
+      reserved_output_tokens: 8_192,
+      estimator_id: 'bytes-v1',
+      safety_margin_tokens: 0,
+    }, /effective_context_tokens > reserved_output_tokens/],
+    [{
+      effective_context_tokens: 8_192,
+      reserved_output_tokens: 1_024,
+      estimator_id: ' ',
+      safety_margin_tokens: 0,
+    }, /estimator_id/],
+    [{
+      effective_context_tokens: 8_192,
+      reserved_output_tokens: 1_024,
+      estimator_id: 'bytes-v1',
+      safety_margin_tokens: 0,
+      guessed_limit: true,
+    }, /unknown context_profile field guessed_limit/],
+  ];
+  for (const [contextProfile, expected] of invalidProfiles) {
+    const fixture = makeHome('mako-context-profile-');
+    fixture.write({ context_profile: contextProfile });
+    try {
+      assert.throws(
+        () => loadConfig({ userDataDir: '/tmp/user-data', env: {}, homeDir: fixture.home }),
+        expected,
+      );
+    } finally {
+      fs.rmSync(fixture.root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('updateModelConfig only updates model fields and preserves everything else', () => {
   const fixture = makeHome();
   fixture.write({

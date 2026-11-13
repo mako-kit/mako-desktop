@@ -15,7 +15,7 @@ const { RuntimeController, RUNTIME_STATES } = require('../src/runtime');
 const { resolveCoreLibrary } = require('../src/runtime-paths');
 const { SessionManager } = require('../src/session-manager');
 const { SessionRegistry } = require('../src/session-registry');
-const { startFakeModel, textReply, waitFor } = require('./fake-model-server');
+const { contentReply, startFakeModel, textReply, waitFor } = require('./fake-model-server');
 
 function tempRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mako-onboarding-'));
@@ -157,6 +157,44 @@ test('missing credential blocks runtime; saving encrypted credentials enables a 
     assert.match(JSON.stringify(server.requests[0].body.messages), /hello core/);
     assert.equal(JSON.stringify(server.requests[0].body).includes(key), false);
     assert.equal(Object.prototype.hasOwnProperty.call(process.env, 'MAKO_API_KEY'), false);
+  } finally {
+    await closeHarness(harness, server);
+  }
+});
+
+test('structured text and image content reaches Desktop through the real core', async () => {
+  const server = await startFakeModel(() => contentReply([
+    { type: 'text', text: 'Created locally' },
+    { type: 'image_url', image_url: { url: 'https://cdn.example/output?id=42' } },
+  ]));
+  const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
+  try {
+    assert.equal(harness.credentials.save('fake-structured-key').saved, true);
+    assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.READY);
+    await harness.controller.getManager().current().startTurn('create an image');
+    const answer = eventOf(harness.messages, 'done').answer;
+    assert.equal(
+      answer,
+      'Created locally\n\n![Generated image](<https://cdn.example/output?id=42>)',
+    );
+    assert.ok(eventOf(harness.messages, 'text_delta'));
+  } finally {
+    await closeHarness(harness, server);
+  }
+});
+
+test('unsupported structured content reports its exact response part', async () => {
+  const server = await startFakeModel(() => contentReply([
+    { type: 'audio', audio_url: { url: 'https://cdn.example/output.mp3' } },
+  ]));
+  const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
+  try {
+    assert.equal(harness.credentials.save('fake-unsupported-key').saved, true);
+    assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.READY);
+    await harness.controller.getManager().current().startTurn('create unsupported content');
+    const error = eventOf(harness.messages, 'error');
+    assert.match(error.message, /unsupported assistant content\[0\] type "audio"/);
+    assert.equal(eventOf(harness.messages, 'done'), null);
   } finally {
     await closeHarness(harness, server);
   }

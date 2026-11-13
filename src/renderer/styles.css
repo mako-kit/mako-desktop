@@ -414,6 +414,98 @@ select {
   line-height: 1.7;
 }
 
+.artifact-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.artifact-card {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 11px;
+  padding: 12px;
+  border: 1px solid var(--interactive-border);
+  border-radius: 14px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 55%),
+    var(--event-subtle-bg);
+}
+
+.artifact-card[data-artifact-kind='3d'] {
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--external-effect) 10%, transparent), transparent 55%),
+    var(--event-subtle-bg);
+}
+
+.artifact-icon {
+  width: 38px;
+  height: 38px;
+  padding: 8px;
+  border-radius: 11px;
+  background: var(--panel-strong);
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.artifact-card[data-artifact-kind='3d'] .artifact-icon {
+  stroke: var(--external-effect);
+}
+
+.artifact-copy {
+  min-width: 0;
+}
+
+.artifact-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.artifact-heading strong {
+  font-size: 12px;
+}
+
+.artifact-heading span {
+  padding: 1px 6px;
+  border: 1px solid var(--interactive-border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.artifact-name {
+  margin-top: 3px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-copy code {
+  display: block;
+  margin-top: 5px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-copy small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
 .streaming-cursor {
   display: inline-block;
   width: 0.48em;

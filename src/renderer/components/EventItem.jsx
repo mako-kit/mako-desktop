@@ -1,4 +1,5 @@
 import MarkdownBody from './MarkdownBody.jsx';
+import ArtifactCards from './ArtifactCards.jsx';
 import ErrorActions from './ErrorActions.jsx';
 import { errorActionLayout, errorReasonLabel, hasStructuredError } from '../lib/errors.mjs';
 import { hostToolStateLabels } from '../lib/tool-presentation.mjs';
@@ -96,6 +97,7 @@ export default function EventItem({
     return (
       <article className="event event-assistant">
         <MarkdownBody text={item.text} />
+        <ArtifactCards text={item.text} />
       </article>
     );
   }

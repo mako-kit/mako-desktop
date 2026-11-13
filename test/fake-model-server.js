@@ -12,6 +12,11 @@ function textReply(text) {
   return { kind: 'text', text };
 }
 
+// OpenAI-compatible structured assistant content reply intent.
+function contentReply(parts) {
+  return { kind: 'content', parts };
+}
+
 // 工具调用回复意图。
 function toolReply(id, name, args) {
   return { kind: 'tool', id, name, args };
@@ -36,6 +41,9 @@ function renderJson(reply) {
         },
       ],
     };
+  }
+  if (reply.kind === 'content') {
+    return { choices: [{ message: { content: reply.parts } }] };
   }
   return { choices: [{ message: { content: reply.text } }] };
 }
@@ -63,6 +71,8 @@ function renderSse(reply) {
     push({
       choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: argStr } }] } }],
     });
+  } else if (reply.kind === 'content') {
+    push({ choices: [{ delta: { content: reply.parts } }] });
   } else {
     // 文本切成不超过 8 字符的片段，产出多个 content delta。
     const text = reply.text || '';
@@ -177,6 +187,7 @@ function waitFor(predicate, { timeoutMs = 5000, intervalMs = 10 } = {}) {
 }
 
 module.exports = {
+  contentReply,
   startFakeModel,
   textReply,
   toolReply,

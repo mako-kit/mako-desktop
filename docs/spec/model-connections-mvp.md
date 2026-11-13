@@ -305,6 +305,14 @@ reasoning 控件只在当前 `chat` profile 明确声明 `reasoning_effort_suppo
 - provider 在请求后以结构化 unsupported 结果拒绝时，不从错误文本猜测，也不自动重放；UI 提供“降为自动并重试”，用户确认后才产生新 run；
 - 任何 fallback 都必须可见并写入实际快照，不能仍显示用户原选项或伪装成功。
 
+### 7.4 结果链接与产物卡
+
+同一 Chat Completions 网关可以返回普通字符串，或由标准 `text` / `image_url` part 组成的 assistant `content` 数组。core 将这两种已支持形状规范化到既有文本事件：文本保持原样，远程 `image_url.url` 变成 Markdown 图像链接；URL 只接受不含 userinfo 的 `http(s)`。未知 part（例如 `audio`）、字段缺失或其它顶层 shape 必须返回包含精确 part index/type 的 protocol error，不能丢弃未知产物后仍报告成功。
+
+Desktop 从最终 assistant 文本中识别两类可验证链接并显示结果卡：Markdown 图像链接或已知图像文件扩展名；已知 3D 文件扩展名（如 `glb/gltf/obj/fbx/stl/ply/usdz/3mf`）。普通链接仍按安全 Markdown 展示；不能仅凭域名、品牌或路径文案猜测产物类型。结果卡只显示实际 URL、host、文件名和格式，不下载远程图片，不内嵌 3D renderer，也不发明 provider job ID、状态或轮询字段。
+
+图片输入会计入 core 的上下文预算。Desktop 允许共享配置显式提供 core 已定义的 `context_profile` 与按模型 ID 索引的 `model_context_profiles`，严格校验四个字段后原样传入；没有显式配置时继续使用 core 的保守 compatibility profile。Desktop 不从模型名、网关品牌或 `/models` 响应猜测上下文窗口。
+
 ## 8. session 与 engine 生命周期
 
 ### 8.1 新建、切换与恢复
@@ -395,6 +403,8 @@ SessionPanel 每行显示 `connectionName · model`，当前会话再显示 reas
 - 不自动探测公网模型、不猜供应商、不调用生成接口验证连接；
 - 不引入 `keytar`、第三方 secret store、新 npm 依赖、OAuth、组织/项目选择器或 provider 专用 UI；系统安全能力只经 Electron 内建 `safeStorage` 使用；
 - 不按域名维护模型能力表，不把 `/models` 列表当能力证明；
+- 不新增 Meshy/Tripo/Qwen/OpenAI/DeepSeek 原生 adapter，不猜异步 job/poll schema；图像与 3D 只展示网关实际返回的可验证链接；
+- 不下载远程产物、不把链接伪装成已加载预览、不引入 3D renderer 依赖；
 - 不在活动回合、steer 或 queue 中途热切换 engine；
 - 不级联删除连接/会话，不静默把旧 session 改成全局 current；
 - 不新增聊天 transcript 或伪造 core 历史回放；

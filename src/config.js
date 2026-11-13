@@ -296,6 +296,8 @@ function loadConfig({
     skill_dir: skillDirField(fileConfig, env, homeDir),
     skill_enabled: booleanField(fileConfig, 'skill_enabled', true),
     host_tools: hostToolsField(fileConfig),
+    context_profile: contextProfileField(fileConfig.context_profile, 'context_profile'),
+    model_context_profiles: modelContextProfilesField(fileConfig),
   };
 
   return { config, configPath };
@@ -310,6 +312,74 @@ function booleanField(config, field, fallback) {
     throw new Error(`config field ${field} must be a boolean`);
   }
   return value;
+}
+
+function contextProfileField(value, field) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`config field ${field} must be an object`);
+  }
+  const allowed = new Set([
+    'effective_context_tokens',
+    'reserved_output_tokens',
+    'estimator_id',
+    'safety_margin_tokens',
+  ]);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
+      throw new Error(`unknown ${field} field ${key}`);
+    }
+  }
+  const integerField = (key) => {
+    const item = value[key];
+    if (!Number.isInteger(item) || item < 0 || item > 0xffff_ffff) {
+      throw new Error(`config field ${field}.${key} must be an unsigned 32-bit integer`);
+    }
+    return item;
+  };
+  const effective = integerField('effective_context_tokens');
+  const reserved = integerField('reserved_output_tokens');
+  const safety = integerField('safety_margin_tokens');
+  if (effective === 0 || reserved >= effective) {
+    throw new Error(
+      `config field ${field} requires effective_context_tokens > reserved_output_tokens`,
+    );
+  }
+  const estimatorId = typeof value.estimator_id === 'string'
+    ? value.estimator_id.trim()
+    : '';
+  if (!estimatorId) {
+    throw new Error(`config field ${field}.estimator_id must be a non-empty string`);
+  }
+  return {
+    effective_context_tokens: effective,
+    reserved_output_tokens: reserved,
+    estimator_id: estimatorId,
+    safety_margin_tokens: safety,
+  };
+}
+
+function modelContextProfilesField(config) {
+  const value = config.model_context_profiles;
+  if (value === undefined || value === null) {
+    return {};
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('config field model_context_profiles must be an object');
+  }
+  const profiles = [];
+  for (const [model, profile] of Object.entries(value)) {
+    if (!model.trim()) {
+      throw new Error('config field model_context_profiles keys must not be empty');
+    }
+    profiles.push([
+      model,
+      contextProfileField(profile, `model_context_profiles[${JSON.stringify(model)}]`),
+    ]);
+  }
+  return Object.fromEntries(profiles);
 }
 
 function approvalModeField(config) {
@@ -425,6 +495,17 @@ function toCoreConfig(
   }
   if (config.image_support) {
     core.image_support = true;
+  }
+  if (config.context_profile) {
+    core.context_profile = { ...config.context_profile };
+  }
+  if (config.model_context_profiles && Object.keys(config.model_context_profiles).length > 0) {
+    core.model_context_profiles = Object.fromEntries(
+      Object.entries(config.model_context_profiles).map(([model, profile]) => [
+        model,
+        { ...profile },
+      ]),
+    );
   }
   return core;
 }

@@ -257,7 +257,7 @@ test('poll, export, and load round-trip through length-prefixed buffers', async 
     eventTypes.push(JSON.parse(polled.bytes.toString('utf8')).event.type);
   }
   binding.runDestroy(run);
-  assert.deepEqual(eventTypes, ['error']);
+  assert.deepEqual(eventTypes.filter((type) => type !== 'model_usage'), ['error']);
 
   const exported = binding.export(source);
   binding.engineDestroy(source);

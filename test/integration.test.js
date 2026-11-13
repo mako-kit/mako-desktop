@@ -296,16 +296,34 @@ test('V1: an image submitted with the goal reaches the model request', async () 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-v1-image-'));
   const imagePath = path.join(root, 'pixel.png');
   fs.writeFileSync(imagePath, ONE_PIXEL_PNG);
+  const posts = [];
   const { manager } = makeManager({
     server,
     root,
-    mutateConfig: (config) => ({ ...config, image_support: true }),
+    posts,
+    mutateConfig: (config) => ({
+      ...config,
+      image_support: true,
+      // The fake gateway has a declared window; do not rely on core's conservative compatibility guard.
+      model_context_profiles: {
+        fake: {
+          effective_context_tokens: 16_384,
+          reserved_output_tokens: 1_024,
+          estimator_id: 'fake-compat-bytes-v1',
+          safety_margin_tokens: 256,
+        },
+      },
+    }),
   });
   try {
     await manager.current().startTurn('describe the image', [
       { kind: 'path', path: imagePath, mime: 'image/png' },
     ]);
-    assert.equal(manager.current().snapshot().status, CODES.STATUS_DONE);
+    assert.equal(
+      manager.current().snapshot().status,
+      CODES.STATUS_DONE,
+      JSON.stringify(posts),
+    );
     const body = JSON.stringify(server.requests[0].body.messages);
     assert.match(body, /describe the image/);
     assert.match(body, /data:image\/png;base64,/);
