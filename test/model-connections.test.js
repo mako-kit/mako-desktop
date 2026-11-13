@@ -161,3 +161,136 @@ test('credential failure reports a partial save instead of claiming success', ()
     item.cleanup();
   }
 });
+
+test('profiles share a same-gateway credential without deleting or leaking it', () => {
+  const item = fixture();
+  try {
+    const owner = item.reload().config.model_connections[0];
+    const savedOwner = saveModelConnection({
+      loaded: item.reload(),
+      configPath: item.configPath,
+      payload: {
+        id: owner.id,
+        name: owner.name,
+        baseUrl: owner.base_url,
+        model: owner.model,
+        apiKey: 'shared-secret',
+      },
+      credentials: item.credentials,
+      reload: item.reload,
+    });
+    const shared = saveModelConnection({
+      loaded: savedOwner.loaded,
+      configPath: item.configPath,
+      payload: {
+        name: 'Image Profile',
+        baseUrl: owner.base_url,
+        model: 'image-model',
+        kind: 'image',
+        credentialRef: owner.credential_ref,
+      },
+      credentials: item.credentials,
+      reload: item.reload,
+    });
+    assert.equal(shared.ok, true);
+    assert.equal(shared.becameCurrent, false);
+    assert.equal(shared.connection.kind, 'image');
+    assert.equal(shared.connection.credentialRef, owner.credential_ref);
+    assert.equal(item.credentials.describe(owner.credential_ref).source, 'secure-store');
+    assert.equal(setCurrentModelConnection({
+      loaded: shared.loaded,
+      configPath: item.configPath,
+      id: shared.connection.id,
+      reload: item.reload,
+    }).ok, false);
+
+    const chat = saveModelConnection({
+      loaded: shared.loaded,
+      configPath: item.configPath,
+      payload: {
+        name: 'Chat Profile',
+        baseUrl: owner.base_url,
+        model: 'chat-model',
+        kind: 'chat',
+        credentialRef: owner.credential_ref,
+      },
+      credentials: item.credentials,
+      reload: item.reload,
+    });
+    assert.equal(chat.ok, true);
+    assert.equal(chat.becameCurrent, true);
+
+    const movedOwner = saveModelConnection({
+      loaded: chat.loaded,
+      configPath: item.configPath,
+      payload: {
+        id: owner.id,
+        name: owner.name,
+        baseUrl: 'https://moved-gateway.example',
+        model: owner.model,
+      },
+      credentials: item.credentials,
+      reload: item.reload,
+    });
+    assert.equal(movedOwner.ok, true);
+    assert.deepEqual(
+      movedOwner.loaded.config.model_connections.map((connection) => connection.base_url),
+      [
+        'https://moved-gateway.example/v1',
+        'https://moved-gateway.example/v1',
+        'https://moved-gateway.example/v1',
+      ],
+    );
+
+    const alternate = saveModelConnection({
+      loaded: movedOwner.loaded,
+      configPath: item.configPath,
+      payload: {
+        name: 'Independent Image Profile',
+        baseUrl: 'https://moved-gateway.example/v1',
+        model: 'other-image-model',
+        kind: 'image',
+      },
+      credentials: item.credentials,
+      reload: item.reload,
+    });
+    assert.equal(alternate.ok, true);
+    const reassignOwner = saveModelConnection({
+      loaded: alternate.loaded,
+      configPath: item.configPath,
+      payload: {
+        id: owner.id,
+        name: owner.name,
+        baseUrl: 'https://moved-gateway.example/v1',
+        model: owner.model,
+        credentialRef: alternate.connection.credentialRef,
+      },
+      credentials: item.credentials,
+      reload: item.reload,
+    });
+    assert.equal(reassignOwner.ok, false);
+    assert.match(reassignOwner.message, /共享凭据来源/);
+
+    const ownerDelete = deleteModelConnection({
+      loaded: alternate.loaded,
+      configPath: item.configPath,
+      id: owner.id,
+      credentials: item.credentials,
+      reload: item.reload,
+    });
+    assert.equal(ownerDelete.ok, false);
+    assert.match(ownerDelete.message, /共享凭据来源/);
+
+    const removed = deleteModelConnection({
+      loaded: alternate.loaded,
+      configPath: item.configPath,
+      id: shared.connection.id,
+      credentials: item.credentials,
+      reload: item.reload,
+    });
+    assert.equal(removed.ok, true);
+    assert.equal(item.credentials.describe(owner.credential_ref).source, 'secure-store');
+  } finally {
+    item.cleanup();
+  }
+});

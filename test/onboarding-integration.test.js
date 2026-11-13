@@ -377,30 +377,51 @@ function startStatusServer(status, body, { basePath = '/v1' } = {}) {
   });
 }
 
-test('a provider route 404 preserves the configured path and structured HTTP status', async () => {
-  const server = await startStatusServer(
-    404,
-    '{"error":"Not Found","message":"Route /openai/chat/completions not found"}',
-    { basePath: '/openai' },
-  );
-  const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
+test('gateway URL resolution is identical for model catalog and real core requests', async () => {
+  const cases = [
+    ['', '/v1/models', '/v1/chat/completions'],
+    ['/', '/v1/models', '/v1/chat/completions'],
+    ['/openai', '/openai/v1/models', '/openai/v1/chat/completions'],
+    ['/openai/v1', '/openai/v1/models', '/openai/v1/chat/completions'],
+    ['/openai/chat/completions', '/openai/models', '/openai/chat/completions'],
+  ];
 
-  try {
-    assert.equal(harness.credentials.save('fake-route-key').saved, true);
-    assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.READY);
-    await harness.controller.getManager().current().startTurn('verify exact route');
-
-    assert.equal(server.requests.length > 0, true);
-    assert.equal(
-      server.requests.every((request) => request.url === '/openai/chat/completions'),
-      true,
+  for (const [basePath, expectedModels, expectedChat] of cases) {
+    const server = await startStatusServer(
+      404,
+      JSON.stringify({ error: 'Not Found', message: `Route ${expectedChat} not found` }),
+      { basePath },
     );
-    const error = eventOf(harness.messages, 'error');
-    assert.equal(error.reason, 'internal');
-    assert.equal(error.http_status, 404);
-    assert.match(error.message, /Route \/openai\/chat\/completions not found/);
-  } finally {
-    await closeHarness(harness, server);
+    const harness = makeHarness({ config: { base_url: server.baseUrl, model: 'fake-model' } });
+    try {
+      assert.equal(harness.credentials.save('fake-route-key').saved, true);
+      assert.equal(harness.controller.boot().runtimeState, RUNTIME_STATES.READY);
+      const connection = harness.controller.getModelConnections().connections[0];
+      const catalog = await harness.controller.fetchModels({
+        id: connection.id,
+        baseUrl: connection.baseUrl,
+      });
+      assert.equal(catalog.kind, 'models_unsupported');
+      assert.equal(server.requests.length, 1);
+      assert.equal(server.requests[0].method, 'GET');
+      assert.equal(server.requests[0].url, expectedModels);
+
+      server.requests.length = 0;
+      await harness.controller.getManager().current().startTurn('verify exact route');
+      assert.equal(server.requests.length > 0, true);
+      assert.equal(
+        server.requests.every(
+          (request) => request.method === 'POST' && request.url === expectedChat,
+        ),
+        true,
+      );
+      const error = eventOf(harness.messages, 'error');
+      assert.equal(error.reason, 'internal');
+      assert.equal(error.http_status, 404);
+      assert.match(error.message, new RegExp(expectedChat.replaceAll('/', '\\/')));
+    } finally {
+      await closeHarness(harness, server);
+    }
   }
 });
 

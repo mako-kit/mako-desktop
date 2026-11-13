@@ -7,6 +7,7 @@ const {
   normalizeChatCompletionsUrl,
   testModelConnection,
 } = require('../src/model-connection');
+const { modelsUrl } = require('../src/provider-endpoints.mjs');
 
 function response(status, body = '') {
   return {
@@ -34,6 +35,20 @@ test('normalizes chat completions URLs without guessing provider paths', () => {
   );
   assert.throws(() => normalizeChatCompletionsUrl('https://example.test/v1?query'), /query/);
   assert.throws(() => normalizeChatCompletionsUrl('https://example.test/v1#fragment'), /fragment/);
+});
+
+test('gateway endpoints add one v1 segment while preserving prefixes and complete endpoints', () => {
+  const cases = [
+    ['https://gateway.example', 'https://gateway.example/v1/chat/completions', 'https://gateway.example/v1/models'],
+    ['https://gateway.example/', 'https://gateway.example/v1/chat/completions', 'https://gateway.example/v1/models'],
+    ['https://gateway.example/openai', 'https://gateway.example/openai/v1/chat/completions', 'https://gateway.example/openai/v1/models'],
+    ['https://gateway.example/openai/v1', 'https://gateway.example/openai/v1/chat/completions', 'https://gateway.example/openai/v1/models'],
+    ['https://gateway.example/openai/chat/completions/', 'https://gateway.example/openai/chat/completions', 'https://gateway.example/openai/models'],
+  ];
+  for (const [baseUrl, chatUrl, catalogUrl] of cases) {
+    assert.equal(normalizeChatCompletionsUrl(baseUrl), chatUrl);
+    assert.equal(modelsUrl(baseUrl), catalogUrl);
+  }
 });
 
 test('sends only the minimal OpenAI-compatible request and no project context', async () => {

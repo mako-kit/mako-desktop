@@ -356,3 +356,65 @@ test('toCoreConfig exposes only the registered desktop host tools', () => {
     assert.equal(Object.hasOwn(core, field), false, field);
   }
 });
+
+test('model profiles can share one same-endpoint credential but never across endpoints', () => {
+  const fixture = makeHome();
+  fixture.write({
+    base_url: 'https://gateway.example',
+    model: 'chat-a',
+    model_connections_version: 1,
+    current_model_connection_id: 'chat-a',
+    model_connections: [{
+      id: 'chat-a',
+      name: 'Chat A',
+      base_url: 'https://gateway.example',
+      model: 'chat-a',
+      credential_ref: 'connection:chat-a',
+      kind: 'chat',
+      reasoning_effort_support: 'supported',
+    }, {
+      id: 'image-a',
+      name: 'Image A',
+      base_url: 'https://gateway.example/',
+      model: 'image-a',
+      credential_ref: 'connection:chat-a',
+      kind: 'image',
+      reasoning_effort_support: 'supported',
+    }],
+  });
+  try {
+    const loaded = loadConfig({ userDataDir: fixture.root, configPath: fixture.configPath, env: {} });
+    assert.equal(loaded.config.model_connections[0].base_url, 'https://gateway.example/v1');
+    assert.equal(loaded.config.model_connections[1].credential_ref, 'connection:chat-a');
+    assert.equal(loaded.config.model_connections[1].kind, 'image');
+    assert.equal(loaded.config.model_connections[1].reasoning_effort_support, 'unsupported');
+    assert.equal(
+      toCoreConfig(loaded.config, {
+        modelSnapshot: {
+          baseUrl: 'https://gateway.example/openai',
+          model: 'chat-a',
+          reasoningEffortSupport: 'unknown',
+        },
+      }).base_url,
+      'https://gateway.example/openai/v1',
+    );
+
+    const invalid = JSON.parse(fs.readFileSync(fixture.configPath, 'utf8'));
+    invalid.model_connections[1].base_url = 'https://other.example/v1';
+    fixture.write(invalid);
+    assert.throws(
+      () => loadConfig({ userDataDir: fixture.root, configPath: fixture.configPath, env: {} }),
+      /cannot share credentials across base URLs/,
+    );
+
+    invalid.model_connections[1].base_url = 'https://gateway.example/v1';
+    invalid.model_connections[0].credential_ref = 'connection:image-a';
+    fixture.write(invalid);
+    assert.throws(
+      () => loadConfig({ userDataDir: fixture.root, configPath: fixture.configPath, env: {} }),
+      /not a credential owner/,
+    );
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});

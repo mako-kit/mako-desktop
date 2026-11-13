@@ -1104,6 +1104,21 @@ select:focus-visible {
   font-size: 11px;
 }
 
+.model-capability-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.model-capability-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .model-base-url-hint,
 .model-endpoint-invalid {
   margin: 6px 0 0;
@@ -1765,13 +1780,7 @@ select:focus-visible {
   min-width: 0;
 }
 
-.composer-model-control {
-  display: flex;
-  min-width: 0;
-}
-
 .composer-model-select,
-.composer-model-input,
 .composer-reasoning-select {
   height: 30px;
   padding: 0 8px;
@@ -1782,15 +1791,8 @@ select:focus-visible {
 }
 
 .composer-model-select {
-  max-width: 100px;
-  border-radius: 9px 0 0 9px;
-}
-
-.composer-model-input {
-  width: 116px;
-  min-width: 76px;
-  margin-left: -1px;
-  border-radius: 0 9px 9px 0;
+  width: min(230px, 32vw);
+  max-width: 230px;
 }
 
 .composer-reasoning-select {
@@ -1948,10 +1950,6 @@ select:focus-visible {
   }
 
   .composer-model-select {
-    max-width: 82px;
-  }
-
-  .composer-model-input {
-    width: 88px;
+    width: min(150px, 34vw);
   }
 }

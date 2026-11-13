@@ -248,8 +248,14 @@ class SessionManager {
       (item) => item.id === connectionId,
     );
     if (!connection) return { ok: false, message: '未知模型连接' };
+    if ((connection.kind || 'chat') !== 'chat') {
+      return { ok: false, message: '此模型 profile 的宿主产物链尚未接入，不能作为聊天模型运行' };
+    }
     const selectedModel = typeof model === 'string' ? model.trim() : '';
     if (!selectedModel) return { ok: false, message: '模型名称不能为空' };
+    if (selectedModel !== connection.model) {
+      return { ok: false, message: '模型 ID 与所选 profile 不一致，请在模型设置中保存该模型' };
+    }
     if (!['auto', 'low', 'medium', 'high'].includes(reasoningEffort)) {
       return { ok: false, message: '无效的推理强度' };
     }
@@ -263,6 +269,9 @@ class SessionManager {
       baseUrl: connection.base_url,
       model: selectedModel,
       credentialRef: connection.credential_ref,
+      kind: connection.kind,
+      imageInput: connection.image_input,
+      toolSupport: connection.tool_support,
       reasoningEffortSupport: connection.reasoning_effort_support,
       requestedReasoningEffort: reasoningEffort,
       effectiveReasoningEffort: reasoningEffort,

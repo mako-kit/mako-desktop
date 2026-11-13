@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { normalizeBaseUrl } = require('./provider-endpoints.mjs');
+const { gatewayBaseUrl, normalizeBaseUrl } = require('./provider-endpoints.mjs');
 const { writeJsonAtomic } = require('./json-file');
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
@@ -12,6 +12,7 @@ const DEFAULT_MODEL = 'gpt-4o-mini';
 const LEGACY_CONNECTION_ID = 'legacy-default';
 const MODEL_CONNECTIONS_VERSION = 1;
 const REASONING_SUPPORT = Object.freeze(['unknown', 'supported', 'unsupported']);
+const MODEL_KINDS = Object.freeze(['chat', 'image', '3d']);
 const CONFIG_RELATIVE_PATH = path.join('.mako', 'mako.config.json');
 const API_KEY_PLACEHOLDER = '${MAKO_API_KEY}';
 const ANY_PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -118,18 +119,28 @@ function normalizeModelConnection(value, index = 0) {
   const name = typeof value.name === 'string' ? value.name.trim() : '';
   if (!id) throw new Error(`model_connections[${index}].id must be non-empty`);
   if (!name) throw new Error(`model_connections[${index}].name must be non-empty`);
-  const credentialRef = `connection:${id}`;
-  if (value.credential_ref !== undefined && value.credential_ref !== credentialRef) {
-    throw new Error(`model_connections[${index}].credential_ref must match its id`);
+  const ownCredentialRef = `connection:${id}`;
+  const credentialRef = typeof value.credential_ref === 'string' && value.credential_ref.trim()
+    ? value.credential_ref.trim()
+    : ownCredentialRef;
+  if (!/^connection:[A-Za-z0-9._-]+$/.test(credentialRef)) {
+    throw new Error(`model_connections[${index}].credential_ref must reference a model profile`);
+  }
+  const kind = typeof value.kind === 'string' && value.kind.trim() ? value.kind.trim() : 'chat';
+  if (!MODEL_KINDS.includes(kind)) {
+    throw new Error(`model_connections[${index}].kind must be one of ${MODEL_KINDS.join(', ')}`);
   }
   return {
     id,
     name,
-    base_url: normalizeBaseUrl(value.base_url, `model_connections[${index}].base_url`),
+    base_url: gatewayBaseUrl(value.base_url, `model_connections[${index}].base_url`),
     model: normalizeModel(value.model),
     credential_ref: credentialRef,
+    kind,
+    image_input: kind === 'chat' && value.image_input === true,
+    tool_support: kind === 'chat' && value.tool_support === true,
     reasoning_effort_support: normalizeReasoningSupport(
-      value.reasoning_effort_support || 'unknown',
+      kind === 'chat' ? value.reasoning_effort_support || 'unknown' : 'unsupported',
     ),
   };
 }
@@ -143,6 +154,9 @@ function modelConnectionsField(fileConfig, fallback) {
       base_url: fallback.baseUrl,
       model: fallback.model,
       credential_ref: `connection:${LEGACY_CONNECTION_ID}`,
+      kind: 'chat',
+      image_input: fileConfig.image_support === true,
+      tool_support: false,
       reasoning_effort_support: fileConfig.reasoning_effort_support || 'unknown',
     });
     return { connections: [connection], currentId: connection.id, migrated: true };
@@ -160,11 +174,27 @@ function modelConnectionsField(fileConfig, fallback) {
     ids.add(connection.id);
     names.add(folded);
   }
+  for (const connection of connections) {
+    const ownerId = connection.credential_ref.slice('connection:'.length);
+    const owner = connections.find((candidate) => candidate.id === ownerId);
+    if (!owner) {
+      throw new Error(`model connection ${connection.id} references an unknown credential owner`);
+    }
+    if (owner.credential_ref !== `connection:${owner.id}`) {
+      throw new Error(`model connection ${connection.id} references a profile that is not a credential owner`);
+    }
+    if (owner.base_url !== connection.base_url) {
+      throw new Error(`model connection ${connection.id} cannot share credentials across base URLs`);
+    }
+  }
   const currentId = typeof fileConfig.current_model_connection_id === 'string'
     ? fileConfig.current_model_connection_id.trim()
     : '';
   if (!ids.has(currentId)) {
     throw new Error('config field current_model_connection_id must reference a connection');
+  }
+  if (connections.find((connection) => connection.id === currentId)?.kind !== 'chat') {
+    throw new Error('config field current_model_connection_id must reference a chat profile');
   }
   return { connections, currentId, migrated: false };
 }
@@ -379,7 +409,7 @@ function toCoreConfig(
 ) {
   const core = {
     taskdir: taskdir || config.taskdir,
-    base_url: modelSnapshot?.baseUrl || config.base_url,
+    base_url: gatewayBaseUrl(modelSnapshot?.baseUrl || config.base_url),
     model: modelSnapshot?.model || config.model,
     reasoning_effort_support:
       modelSnapshot?.reasoningEffortSupport || config.reasoning_effort_support || 'unknown',
@@ -408,6 +438,7 @@ module.exports = {
   DEFAULT_MODEL,
   LEGACY_CONNECTION_ID,
   MODEL_CONNECTIONS_VERSION,
+  MODEL_KINDS,
   REASONING_SUPPORT,
   currentModelConnection,
   loadConfig,

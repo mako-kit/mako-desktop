@@ -78,6 +78,7 @@ function makeHarness({
   configText = null,
   coreMissing = false,
   credentials = null,
+  fetchImpl = undefined,
 } = {}) {
   const root = tempRoot();
   const configPath = path.join(root, 'mako.config.json');
@@ -218,6 +219,7 @@ function makeHarness({
         : { path: '/missing-only-for-unit-test/libmako_core.dylib', tried: [] },
     emit: (message) => messages.push(message),
     runtimeSearch: () => runtimeSearch,
+    fetchImpl,
   });
 
   return {
@@ -266,6 +268,57 @@ test('connection mutation IPC results do not expose the loaded desktop config', 
     const edited = harness.controller.getModelCredential(result.connection.id);
     assert.equal(edited.ok, true);
     assert.equal(edited.key === 'replacement-secret', true);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('saved credentials never leave their configured gateway during model refresh', async () => {
+  const requests = [];
+  const harness = makeHarness({
+    fetchImpl: async (url, options) => {
+      requests.push({ url, authorization: options.headers.Authorization });
+      return { ok: false, status: 404 };
+    },
+  });
+  try {
+    harness.controller.boot();
+    const current = harness.controller.getModelConnections().connections[0];
+    const rejected = await harness.controller.fetchModels({
+      id: current.id,
+      baseUrl: 'https://untrusted.example',
+    });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.kind, 'missing_key');
+    assert.equal(requests.length, 0);
+
+    const unknown = await harness.controller.fetchModels({
+      baseUrl: current.baseUrl,
+      credentialRef: 'connection:not-configured',
+    });
+    assert.equal(unknown.ok, false);
+    assert.match(unknown.message, /未知网关凭据来源/);
+    assert.equal(requests.length, 0);
+
+    await harness.controller.fetchModels({
+      id: current.id,
+      baseUrl: 'https://untrusted.example',
+      apiKey: 'explicit-draft-key',
+    });
+    await harness.controller.fetchModels({
+      baseUrl: current.baseUrl,
+      credentialRef: current.credentialRef,
+    });
+    assert.deepEqual(requests, [
+      {
+        url: 'https://untrusted.example/v1/models',
+        authorization: 'Bearer explicit-draft-key',
+      },
+      {
+        url: 'http://127.0.0.1:1/v1/models',
+        authorization: `Bearer ${TEST_KEY}`,
+      },
+    ]);
   } finally {
     harness.cleanup();
   }

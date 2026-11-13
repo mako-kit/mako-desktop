@@ -4,14 +4,14 @@
 
 ## 1. 结论与范围
 
-本轮把现有单套 `base_url + model + auth.json` 升级为多套命名连接和安全凭证引用，并在 Composer 提供紧凑的模型与推理强度选择。全局“当前连接”只决定新会话默认值；每个会话保存自己的解析快照，恢复时不得因全局设置或连接后来被编辑而静默漂移。
+本轮把现有单套 `base_url + model + auth.json` 升级为一个 OpenAI-compatible 网关下的多个模型 profile 和安全凭证引用，并在 Composer 提供紧凑的模型与推理强度选择。全局“当前 profile”只决定新聊天会话默认值；每个会话保存自己的解析快照，恢复时不得因全局设置或 profile 后来被编辑而静默漂移。
 
 首版必须形成以下闭环：
 
 1. 设置菜单始终有“模型连接”入口，应用正常运行时也可进入；
-2. 用户可创建、编辑、删除、设为当前多套连接；key 只在受控连接编辑器内按连接解密回填，普通状态与会话数据永不携带；
-3. 用户主动点击后，main 只用 `GET {normalized_base_url}/models` 获取模型列表，列表可选、手输始终可用；
-4. Composer 可选择当前会话的连接/模型与 `自动 / 低 / 中 / 高`，但活动回合中不热切换；
+2. 用户可创建、编辑、删除模型 profile，并让同一网关的 profile 显式共享一份 key；key 只在受控连接编辑器内按引用解密回填，普通状态与会话数据永不携带；
+3. 用户主动点击后，main 只用 `GET {resolved_gateway_base}/models` 获取模型列表，列表可选、手输始终可用，失败不阻止手工配置或聊天；
+4. Composer 可选择当前会话的聊天 profile；只有 profile 明确声明支持时才显示 `自动 / 低 / 中 / 高`，活动回合中不热切换；图像和 3D profile 在宿主产物链接入前只显示“待接入”；
 5. 会话保存并展示实际使用的连接、模型、推理强度快照；
 6. 连接变化需要重建 engine 时，先让活动回合和既有队列结束或由用户停止；模型/推理变化只作用于下一条新消息，绝不修改正在运行的 run。
 
@@ -38,7 +38,7 @@
 
 ## 3. 数据模型与迁移
 
-### 3.1 非敏感连接元数据
+### 3.1 非敏感网关与模型 profile 元数据
 
 连接继续存放在 `~/.mako/mako.config.json`。新字段如下；示例值只表达形状，不冻结具体 ID 生成实现：
 
@@ -51,7 +51,11 @@
       "name": "OpenAI",
       "base_url": "https://api.openai.com/v1",
       "model": "gpt-example",
-      "credential_ref": "connection:8d13a3d8-1bb8-49fa-b7f9-e2f5d27266c8"
+      "credential_ref": "connection:8d13a3d8-1bb8-49fa-b7f9-e2f5d27266c8",
+      "kind": "chat",
+      "image_input": false,
+      "tool_support": true,
+      "reasoning_effort_support": "unknown"
     }
   ],
   "current_model_connection_id": "8d13a3d8-1bb8-49fa-b7f9-e2f5d27266c8"
@@ -63,14 +67,17 @@
 - `id` 是稳定、不透明的 UUID；名称不是主键，重命名不改变 ID 或 credential reference；
 - `name` trim 后非空，首版按 Unicode case-fold 后唯一，避免菜单中出现不可区分的同名项；
 - `base_url` 必须是 `http` 或 `https`，拒绝 userinfo、query、fragment，保留用户给出的 path，只移除末尾 `/`；本地 OpenAI-compatible 服务仍可使用 `http`；
-- `base_url` 推荐填写 API 基础地址；为兼容既有连接，若其 path 已以 `/chat/completions` 结尾，生成请求直接使用该地址，模型目录则移除该后缀后追加 `/models`，不得迁移或改写已保存值；
+- 网关根地址或自定义前缀未以 `/v1` 结尾时补一个 `/v1`，已有 `/v1` 不重复；例如 bare host、`/openai`、`/openai/v1` 分别解析为 `/v1`、`/openai/v1`、`/openai/v1`；不探测路由，也不移除 `/openai` 等自定义前缀；
+- 若输入已以 `/chat/completions` 结尾，则视为完整生成 endpoint 并保持精确地址；模型目录使用其同级 `/models`。其它 gateway base 的聊天与目录地址分别追加 `/chat/completions` 和 `/models`；
 - `model` trim 后非空；从列表选择和手工输入最终都写同一个字符串字段；
-- `credential_ref` 只允许 desktop 生成的 `connection:<id>`，不得接受 renderer 任意指定，也不得包含 secret；
+- 每项是一个模型 profile，`kind` 只允许 `chat/image/3d`；`image_input` 与 `tool_support` 是 profile 明确声明的能力，分别独立于文生图和 3D 生成，不能从 model ID 或 `/models` 返回值猜测；旧配置缺字段时只迁移为 `kind=chat`，不凭品牌补能力；
+- 同一 OpenAI 兼容网关的多个 profile 可以显式共享 `credential_ref`。引用只允许指向同一配置中已存在的 `connection:<id>`，且共享项的规范化 `base_url` 必须相同；跨 endpoint 复用直接拒绝；
+- `credential_ref` 必须直接指向拥有自己凭据的 profile，不允许引用链；删除普通共享 profile 不删除仍被其它 profile 引用的密文；凭据 owner 仍被引用时不得删除或改成复用其它 owner，owner 修改 Base URL 时同一引用下的 profile 一起更新，避免悬空引用与 key 外发；
 - 至少保留一条连接；删除当前连接前必须先把另一条设为当前；
 - 一次读-改-写只修改上述字段，保留 config 的所有未知字段和既有能力配置；
 - 一旦 `model_connections_version` 存在，named connections 是 desktop 的唯一模型配置事实源，旧 `base_url/model` 仅保留以便人工回退，不再双写或参与解析。
 
-“当前连接”是**新会话默认值**，不是全局热切换开关。设置中的“设为当前”不得改变、重建或迁移任何已有会话。
+“当前连接”是**新聊天会话默认值**，不是全局热切换开关，只允许 `kind=chat`。设置中的“设为当前”不得改变、重建或迁移任何已有会话。
 
 ### 3.2 会话快照
 
@@ -83,6 +90,9 @@
   "baseUrl": "https://api.openai.com/v1",
   "model": "gpt-example",
   "credentialRef": "connection:8d13a3d8-1bb8-49fa-b7f9-e2f5d27266c8",
+  "kind": "chat",
+  "imageInput": false,
+  "toolSupport": true,
   "requestedReasoningEffort": "auto",
   "effectiveReasoningEffort": "auto",
   "reasoningStatus": "omitted"
@@ -184,14 +194,14 @@ main 是唯一连接、凭证、网络、session snapshot 和 engine 生命周�
 | --- | --- | --- |
 | `mako:model-connections-list` | 无 | 连接元数据、current ID、credential/backend status、env override 状态；无 key |
 | `mako:model-connections-read-credential` | `id` | 仅供已打开的受控连接编辑器读取该连接 safeStorage 值；不返回环境变量值 |
-| `mako:model-connections-save` | `id? / name / baseUrl / model / apiKey?` | 创建或更新；新建连接同时成为新会话默认，响应不回传 key |
+| `mako:model-connections-save` | `id? / name / baseUrl / model / credentialRef? / kind / capabilities / apiKey?` | 创建或更新 profile；只有新建 chat profile 成为新会话默认，响应不回传 key |
 | `mako:model-connections-delete` | `id` | 拒绝 current、最后一条或仍被 session 引用的连接 |
 | `mako:model-connections-set-current` | `id` | 只改变新会话默认值，不触碰已有 session/engine |
 | `mako:model-connections-delete-credential` | `id` | 删除该连接的 safeStorage 值；不改变环境变量 |
-| `mako:model-connections-fetch-models` | `id? / baseUrl / apiKey?` | 只返回安全模型 ID、warning、status、fetchedAt |
+| `mako:model-connections-fetch-models` | `id? / baseUrl / credentialRef? / apiKey?` | 只返回安全模型 ID、warning、status、fetchedAt |
 | `mako:sessions-model-settings` | `sessionId / connectionId / model / reasoningEffort` | connection 变更按安全重建应用；model/reasoning 只在正式 per-run 接口可用后作用于下一条消息 |
 
-`save` 支持未保存的新连接表单；`fetch-models` 因而也必须支持 draft `baseUrl + apiKey`。无环境变量覆盖时，凭证选择顺序为：本次表单输入 key → safeStorage 解密出的该连接 key；新连接没有输入 key 时返回 `missing_key`，不借用别的连接凭证。环境变量覆盖时，表单 key 仍写入 safeStorage，但 `/models` 与 engine 使用环境变量并明确展示实际来源。secure store 不可用时 key 输入整体禁用，`/models` 只允许环境变量来源。
+`save` 支持未保存的新 profile 表单；`fetch-models` 因而也必须支持 draft `baseUrl + credentialRef + apiKey`。无环境变量覆盖时，凭证选择顺序为：本次表单输入 key → 显式 `credentialRef` 的 safeStorage key；只有用户明确选择同一网关的共享引用时才可复用，不做隐式借用。main 必须确认 `credentialRef` 的已保存 Base URL 与请求地址一致，才可解析 safeStorage 或环境变量凭据；编辑到尚未保存的新地址时只允许当前表单显式 key，防止 renderer 把已保存凭据转发到其它 origin。环境变量覆盖时，已保存 endpoint 的 `/models` 与 engine 使用环境变量并明确展示实际来源。secure store 不可用时 key 输入整体禁用，已保存 endpoint 的 `/models` 只允许环境变量来源。
 
 应用因缺少凭据停在 `needs-credential` 时，连接与 key 成功保存并读回后由 main 立即完成正常 runtime 初始化，不要求用户再点一次重试；初始化失败必须区分“凭据已保存”和后续 runtime 错误。已有 runtime 的活动连接替换 key 时只标记待安全重建，不在运行中的回合或队列中途热切换。
 
@@ -213,8 +223,8 @@ Accept: application/json
 Authorization: Bearer <resolved key>
 ```
 
-- `derived_models_url` 使用第 3.1 节规则：通常在规范化后的 API 基础地址追加字面量 `/models`；兼容完整 Chat Completions 地址时，先移除末尾 `/chat/completions` 再追加；
-- 不探测 `/v1/models`、供应商私有路径或其它候选路径，不根据域名猜 provider；
+- `derived_models_url` 使用第 3.1 节规则：gateway base 先按需补一个 `/v1` 再追加 `/models`；完整 Chat Completions 地址则改用同级 `/models`；
+- 只请求这一个解析结果，不探测其它候选路径，不根据域名猜 provider；
 - 无 body，不调用 `chat/completions`、`responses` 或任何生成接口，不将其称为付费连接测试；
 - 默认超时 10 秒，响应体上限 1 MiB，超限立即中止；
 - 重定向按错误返回，不携带 Bearer 跟随到新 origin；用户应把 base URL 改为最终 API root；
@@ -257,7 +267,7 @@ OpenAI 官方 `List models` 契约为 `GET /models`，Bearer 认证，响应主�
 
 - 左侧/上方连接列表：名称、当前标记、base host、model、凭证状态；
 - 创建、编辑、删除、设为当前；
-- 编辑表单：名称、base URL、模型 combobox、API Key 密码/明文切换；
+- 编辑表单：profile 名称、base URL、模型 combobox、类型、明确能力、共享凭据来源、API Key 密码/明文切换；
 - base URL 字段说明当前仅支持 OpenAI 兼容 Chat Completions，并按当前草稿实时展示聊天与模型列表的实际请求地址；
 - “刷新模型列表”按钮及 `fetchedAt/warning/error`；
 - safeStorage 后端状态及环境变量 override 的醒目但非危险提示；
@@ -267,10 +277,10 @@ OpenAI 官方 `List models` 契约为 `GET /models`，Bearer 认证，响应主�
 
 ### 7.2 Composer 紧凑切换
 
-Composer 工具栏在附件按钮旁显示两个紧凑控件：
+Composer 工具栏在附件按钮旁显示一个 profile 控件，并按能力条件显示 reasoning 控件：
 
-1. `连接名 / model`；打开后选择连接及其已保存 model，也允许针对当前 session 手输 model；
-2. `自动 / 低 / 中 / 高` 推理强度。
+1. 模型 profile select；按 `对话 / 图像生成 / 3D 生成` 分组并显示 profile 名与原始 model ID。当前阶段只有 `chat` 可作为聊天 run options；图像/3D profile 保留并诚实标为待宿主产物链接入，不能塞进 Chat Completions 假执行；
+2. 仅当所选 chat profile 明确声明支持时显示 `自动 / 低 / 中 / 高` 推理强度；图片附件同时要求宿主 `image_support` 已开启且 profile 明确声明 `image_input=true`。
 
 折叠态显示**当前会话实际有效值**，不是全局 current。若 requested 与 effective 不同，折叠态显示例如“高 → 自动”，并提供降级原因。完整 base URL 与 credential source 放在 popover 详情，不挤入主工具栏。
 
@@ -285,7 +295,7 @@ Composer 工具栏在附件按钮旁显示两个紧凑控件：
 
 ### 7.3 reasoning 的诚实降级
 
-`自动` 始终可选；连接声明 `reasoning_effort_support=supported` 时启用 `低/中/高`，`unknown/unsupported` 时禁用并解释原因。desktop 不探测或猜测 provider 能力。
+reasoning 控件只在当前 `chat` profile 明确声明 `reasoning_effort_support=supported` 时出现；否则不展示也不发送该参数。切换到不支持的 profile 时必须可见说明 reasoning 将被省略，不能静默 fallback。desktop 不从品牌、model ID 或 `/models` 猜测 provider 能力。
 
 正式接口语义：
 
@@ -349,7 +359,7 @@ SessionPanel 每行显示 `connectionName · model`，当前会话再显示 reas
 ### 9.1 不改 core 即可设计/实现的部分
 
 - config/secure credential/session schema、遗留明文迁移、CRUD 与环境变量状态；
-- 常驻设置入口、连接编辑器、可输入模型 combobox；
+- 常驻设置入口、profile 编辑器、共享网关凭据选择、可输入模型 combobox；
 - 用户触发的安全 `GET /models` 与内存缓存；
 - Composer 控件、busy/needs-resume 禁用、session snapshot 展示；
 - 全局 current 只影响新 session、连接引用保护和显式“更新 session”；
@@ -367,17 +377,17 @@ SessionPanel 每行显示 `connectionName · model`，当前会话再显示 reas
 实现后至少覆盖：
 
 - 配置迁移：旧 config/auth/session、遗留明文只迁移到 safeStorage 密文、未知字段保留、分步崩溃 fail closed；
-- 连接 CRUD：稳定 ID、同名拒绝、current/last/referenced 删除保护、编辑不改变旧 session snapshot；
+- profile CRUD：稳定 ID、同名拒绝、current/last/referenced 删除保护、共享凭据 owner 保护、编辑不改变旧 session snapshot；
 - 凭证：按 ref 隔离、替换/删除、密文文件 `0600`、macOS/Windows/Linux 安全后端、Linux `basic_text/unknown` 拒绝、安全后端不可用时 env-only、所有 IPC/日志/错误不含 key；
 - C ABI：27 functions 精确声明；所有 create/load/recover 只走显式 key 入口；submit/continue 使用 options 入口；无 `process.env` 临时修改或 legacy fallback；
 - 模型列表：只由按钮触发、正确 `/models` URL/Bearer/GET/no body、无自动公网请求、重定向拒绝、10 秒超时、1 MiB 上限；
 - 模型解析：官方 list、兼容的缺省 `object`、空列表、重复 ID、坏 JSON/shape、401/403、404/405/501、429、5xx、TLS/超时；
-- Composer：新 session 继承 current，旧 session 不漂移，busy/queue/needs-resume 禁用；connection 先安全重建，model/reasoning 待正式 per-run 接口后只作用于下一条消息；
+- Composer：新 session 继承 current chat profile，旧 session 不漂移，busy/queue/needs-resume 禁用；非 chat profile 不进入聊天 run；connection 先安全重建，model/reasoning 只作用于下一条消息；
 - 生命周期：所有 create/recover/load 路径使用正确 snapshot/key 并重注册 host tools，失败不发布候选快照；显式入口下 `mcp_servers[].env` 非空必须报错；
 - reasoning：`auto` 省略 provider 字段；非自动只在 support=supported 时提交；unsupported 在 journal 前失败且不伪装生效；
 - 展示：设置、SessionPanel、Composer 和当前回合标签读取同一份有效 snapshot。
 
-网络测试只使用本地 fake OpenAI-compatible server 和 fake key；不得访问真实 provider、调用 `chat/completions` 或产生费用。未来实施的最低回归命令为 `npm run test:unit`、`npm run test:integration`、`npm run build`，并执行 `git diff --check`。本期不以截图、录屏或 evidence 脚本验收。
+网络测试只使用本地 fake OpenAI-compatible server 和 fake key；可以用本地 `/v1/chat/completions` 验证真实 core 路径，但不得访问真实 provider 或产生费用。未来实施的最低回归命令为 `npm run test:unit`、`npm run test:integration`、`npm run build`，并执行 `git diff --check`。本期不以截图、录屏或 evidence 脚本验收。
 
 ## 11. 明确不做
 

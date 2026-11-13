@@ -153,10 +153,14 @@ export default function App({ initialTheme }) {
     if (!sessions.active || modelSettingsPending) return { ok: false };
     setModelSettingsPending(true);
     try {
+      const { reasoningReset = false, ...requested } = settings;
       const result = await sessions.setModelSettings({
         sessionId: sessions.active.id,
-        ...settings,
+        ...requested,
       });
+      if (reasoningReset && result?.ok) {
+        appendNotice('所选模型未声明支持推理强度；切换后不会发送 reasoning 参数');
+      }
       if (result?.pending) appendNotice('模型设置将在下一条消息生效');
       return result;
     } finally {

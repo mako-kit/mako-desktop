@@ -13,6 +13,7 @@ const {
   saveModelConnection,
   setCurrentModelConnection,
 } = require('./model-connections');
+const { gatewayBaseUrl } = require('./provider-endpoints.mjs');
 const { redact, truncate } = require('./redaction');
 
 const RUNTIME_STATES = Object.freeze({
@@ -571,7 +572,10 @@ class RuntimeController {
           this.setRuntimeFatal('runtime-fatal', `凭证已保存，但运行时启动失败：${error.message}`);
         }
       } else {
-        this.markCredentialChanged(result.connection?.id);
+        this.markCredentialChanged(
+          result.connection?.id,
+          result.connection?.credentialRef,
+        );
       }
     }
     return { ...publicMutationResult(result), applied };
@@ -615,13 +619,16 @@ class RuntimeController {
     const connection = this.loadedConfig?.config.model_connections.find((item) => item.id === id);
     if (!connection) return { ok: false, message: '未知模型连接' };
     const result = this.credentials.remove(connection.credential_ref);
-    if (result.ok && result.deleted) this.markCredentialChanged(id);
+    if (result.ok && result.deleted) this.markCredentialChanged(id, connection.credential_ref);
     return result;
   }
 
-  markCredentialChanged(connectionId) {
+  markCredentialChanged(connectionId, credentialRef = '') {
     const active = this.manager?.registry?.get?.(this.manager.activeId);
-    if (active?.modelSnapshot?.connectionId !== connectionId) return;
+    if (
+      active?.modelSnapshot?.connectionId !== connectionId &&
+      active?.modelSnapshot?.credentialRef !== credentialRef
+    ) return;
     this.runtimeStale = true;
     this.publishState();
   }
@@ -631,19 +638,44 @@ class RuntimeController {
     const connection = payload.id
       ? this.loadedConfig.config.model_connections.find((item) => item.id === payload.id)
       : null;
-    const status = connection ? this.credentials.describe(connection.credential_ref) : null;
+    if (payload.id && !connection) {
+      return { ok: false, kind: 'invalid_response', status: null, models: [], warnings: [], message: '未知模型 profile' };
+    }
+    const baseUrl = payload.baseUrl || connection?.base_url;
+    let normalizedBaseUrl;
+    try {
+      normalizedBaseUrl = gatewayBaseUrl(baseUrl);
+    } catch (error) {
+      return { ok: false, kind: 'invalid_response', status: null, models: [], warnings: [], message: error.message };
+    }
+    const explicitCredentialRef = typeof payload.credentialRef === 'string'
+      ? payload.credentialRef.trim()
+      : '';
+    const credentialRef = explicitCredentialRef || connection?.credential_ref || '';
+    const suppliedKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '';
+    const credentialOwner = credentialRef
+      ? this.loadedConfig.config.model_connections.find(
+          (item) => item.credential_ref === credentialRef &&
+            credentialRef === `connection:${item.id}`,
+        )
+      : null;
+    if (credentialRef && !credentialOwner && !suppliedKey) {
+      return { ok: false, kind: 'invalid_response', status: null, models: [], warnings: [], message: '未知网关凭据来源' };
+    }
+    const credentialMatchesEndpoint = credentialOwner?.base_url === normalizedBaseUrl;
+    const status = credentialMatchesEndpoint
+      ? this.credentials.describe(credentialRef)
+      : null;
     const explicit = status?.source === 'env'
       ? ''
-      : typeof payload.apiKey === 'string'
-        ? payload.apiKey.trim()
-        : '';
+      : suppliedKey;
     const resolved = explicit
       ? { key: explicit }
-      : connection
-        ? this.credentials.resolve(connection.credential_ref)
+      : credentialMatchesEndpoint
+        ? this.credentials.resolve(credentialRef)
         : { key: null };
     return fetchModelCatalog({
-      baseUrl: payload.baseUrl || connection?.base_url,
+      baseUrl: normalizedBaseUrl,
       apiKey: resolved.key,
       fetchImpl: this.fetchImpl,
     });

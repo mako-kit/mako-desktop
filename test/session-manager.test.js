@@ -248,16 +248,16 @@ test('same connection uses pending run options while endpoint changes rebuild th
 
   const pending = manager.setModelSettings(DEFAULT_SESSION_ID, {
     connectionId: 'primary',
-    model: 'run-model',
+    model: 'fake',
     reasoningEffort: 'high',
   });
   assert.equal(pending.pending, true);
   assert.deepEqual(opened[0].runOptions, {
-    model: 'run-model',
+    model: 'fake',
     reasoning_effort: 'high',
   });
   assert.equal(registry.get(DEFAULT_SESSION_ID).modelSnapshot.model, 'fake');
-  assert.equal(registry.get(DEFAULT_SESSION_ID).pendingModelSettings.model, 'run-model');
+  assert.equal(registry.get(DEFAULT_SESSION_ID).pendingModelSettings.model, 'fake');
 
   const rebuilt = manager.setModelSettings(DEFAULT_SESSION_ID, {
     connectionId: 'second',
@@ -306,4 +306,28 @@ test('sessions created after changing current inherit the new default connection
   const result = manager.create('new default');
   assert.equal(result.ok, true);
   assert.equal(registry.get(result.id).modelSnapshot.connectionId, 'second');
+});
+
+test('non-chat profiles never enter chat run options', () => {
+  const root = tempDir();
+  const loaded = loadedConfig(root);
+  loaded.config.model_connections.push({
+    id: 'image',
+    name: 'Image',
+    base_url: 'http://127.0.0.1:1/v1',
+    model: 'image-model',
+    credential_ref: 'connection:primary',
+    kind: 'image',
+    reasoning_effort_support: 'unsupported',
+  });
+  const { manager } = makeManager(root);
+  manager.loaded = loaded;
+  manager.boot();
+  const result = manager.setModelSettings(DEFAULT_SESSION_ID, {
+    connectionId: 'image',
+    model: 'image-model',
+    reasoningEffort: 'auto',
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /不能作为聊天模型/);
 });

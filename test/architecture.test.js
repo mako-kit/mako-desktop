@@ -212,11 +212,14 @@ test('the model editor explains its API-root contract and previews the actual en
   const panel = read('src', 'renderer', 'components', 'ModelAccessPanel.jsx');
   assert.match(panel, /API 基础地址（Base URL）/);
   assert.match(panel, /https:\/\/api\.example\.com\/v1/);
-  assert.match(panel, /不会自动补 \/v1/);
+  assert.match(panel, /未包含版本路径时自动补 \/v1/);
   assert.match(panel, /chatCompletionsUrl\(form\.baseUrl\)/);
   assert.match(panel, /modelsUrl\(form\.baseUrl\)/);
   assert.match(panel, /聊天请求/);
   assert.match(panel, /模型列表/);
+  assert.match(panel, /<span>网关凭据<\/span>/);
+  assert.match(panel, /复用“\{owner\.name\}”的网关凭据/);
+  assert.match(panel, /source === 'secure-store'/);
 });
 
 test('destructive model-connection actions share a cancel-first confirmation', () => {
@@ -225,8 +228,9 @@ test('destructive model-connection actions share a cancel-first confirmation', (
 
   assert.match(panel, /onClick=\{requestCredentialDeletion\}/);
   assert.match(panel, /onClick=\{requestConnectionDeletion\}/);
-  assert.match(panel, /title: `删除“\$\{selected\.name\}”的已保存凭证？`/);
-  assert.match(panel, /title: `删除模型连接“\$\{selected\.name\}”？`/);
+  assert.match(panel, /title: `删除 \$\{affected\.length\} 个 profile 共用的已保存凭证？`/);
+  assert.match(panel, /title: `删除模型 profile“\$\{selected\.name\}”？`/);
+  assert.match(panel, /共享的网关凭据会保留/);
   assert.equal((panel.match(/actions\.deleteCredential/g) || []).length, 1);
   assert.equal((panel.match(/actions\.remove/g) || []).length, 1);
 
@@ -280,12 +284,15 @@ test('settings expose real appearance and persistent accent choices without fake
   assert.match(theme, /window\.localStorage\.setItem\(ACCENT_STORAGE_KEY, value\)/);
 });
 
-test('the composer supports a session-only manual model without exposing credentials', () => {
+test('the composer selects configured model profiles and only shows declared reasoning', () => {
   const composer = read('src', 'renderer', 'components', 'Composer.jsx');
-  assert.match(composer, /className="composer-model-input"/);
-  assert.match(composer, /list="composer-model-options"/);
-  assert.match(composer, /model !== selectedModel/);
-  assert.match(composer, /reasoningEffort: selectedEffort/);
+  assert.match(composer, /className="composer-model-select"/);
+  assert.match(composer, /<optgroup label=\{group\.label\}/);
+  assert.match(composer, /connection\.name\} · \{connection\.model/);
+  assert.match(composer, /reasoningSupported \? \(/);
+  assert.match(composer, /reasoningReset: resetsReasoning/);
+  assert.match(composer, /selectedConnection\?\.imageInput === true/);
+  assert.equal(composer.includes('composer-model-input'), false);
   assert.equal(composer.includes('credentialRef'), false);
 });
 

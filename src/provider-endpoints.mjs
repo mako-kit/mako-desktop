@@ -27,8 +27,14 @@ export function normalizeBaseUrl(value, field = 'base_url') {
   return trimmed.replace(/\/+$/, '');
 }
 
-export function chatCompletionsUrl(baseUrl, field = 'base_url') {
+export function gatewayBaseUrl(baseUrl, field = 'base_url') {
   const normalized = normalizeBaseUrl(baseUrl, field);
+  if (normalized.endsWith(CHAT_COMPLETIONS_SUFFIX)) return normalized;
+  return normalized.endsWith('/v1') ? normalized : `${normalized}/v1`;
+}
+
+export function chatCompletionsUrl(baseUrl, field = 'base_url') {
+  const normalized = gatewayBaseUrl(baseUrl, field);
   return normalized.endsWith(CHAT_COMPLETIONS_SUFFIX)
     ? normalized
     : `${normalized}${CHAT_COMPLETIONS_SUFFIX}`;
@@ -36,8 +42,9 @@ export function chatCompletionsUrl(baseUrl, field = 'base_url') {
 
 export function modelsUrl(baseUrl, field = 'base_url') {
   const normalized = normalizeBaseUrl(baseUrl, field);
-  const apiRoot = normalized.endsWith(CHAT_COMPLETIONS_SUFFIX)
-    ? normalized.slice(0, -CHAT_COMPLETIONS_SUFFIX.length)
-    : normalized;
+  if (normalized.endsWith(CHAT_COMPLETIONS_SUFFIX)) {
+    return `${normalized.slice(0, -CHAT_COMPLETIONS_SUFFIX.length)}/models`;
+  }
+  const apiRoot = gatewayBaseUrl(normalized, field);
   return `${apiRoot}/models`;
 }

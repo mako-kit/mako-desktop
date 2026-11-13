@@ -7,6 +7,10 @@ const EMPTY_FORM = {
   name: '',
   baseUrl: 'https://api.openai.com/v1',
   model: '',
+  credentialRef: '',
+  kind: 'chat',
+  imageInput: false,
+  toolSupport: false,
   reasoningEffortSupport: 'unknown',
   apiKey: '',
 };
@@ -18,6 +22,10 @@ function formFor(connection, apiKey = '') {
         name: connection.name,
         baseUrl: connection.baseUrl,
         model: connection.model,
+        credentialRef: connection.credentialRef,
+        kind: connection.kind || 'chat',
+        imageInput: connection.imageInput === true,
+        toolSupport: connection.toolSupport === true,
         reasoningEffortSupport: connection.reasoningEffortSupport || 'unknown',
         apiKey,
       }
@@ -69,6 +77,35 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
       return null;
     }
   }, [form.baseUrl]);
+  const credentialOwner = useMemo(
+    () => view.connections.find(
+      (connection) => connection.id === form.credentialRef.replace(/^connection:/, ''),
+    ) || null,
+    [form.credentialRef, view.connections],
+  );
+  const credentialOwners = useMemo(
+    () => view.connections.filter(
+      (connection) => connection.credentialRef === `connection:${connection.id}`,
+    ),
+    [view.connections],
+  );
+  const persistedSharedProfileCount = view.connections.filter(
+    (connection) => connection.credentialRef === form.credentialRef,
+  ).length;
+  const sharedProfileCount = persistedSharedProfileCount + (
+    form.credentialRef && selected?.credentialRef !== form.credentialRef ? 1 : 0
+  );
+  const credentialRefChanged = Boolean(
+    selected && selected.credentialRef !== form.credentialRef,
+  );
+  const credentialStatus = credentialRefChanged &&
+    credentialOwner?.credentialRef !== form.credentialRef
+    ? null
+    : credentialOwner?.credentialStatus || null;
+  const credentialEndpointMatches = Boolean(
+    credentialOwner && endpointPreview &&
+      chatCompletionsUrl(credentialOwner.baseUrl) === endpointPreview.chat,
+  );
 
   useEffect(() => {
     if (!open) {
@@ -126,6 +163,21 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
     }
   }
 
+  function createProfile() {
+    const source = selected ||
+      view.connections.find((connection) => connection.id === view.currentId) ||
+      view.connections[0] || null;
+    credentialRequestRef.current += 1;
+    setForm({
+      ...EMPTY_FORM,
+      baseUrl: source?.baseUrl || EMPTY_FORM.baseUrl,
+      credentialRef: source?.credentialRef || '',
+    });
+    setShowKey(false);
+    setCredentialLoading(false);
+    clearFeedback();
+  }
+
   function closePanel() {
     credentialRequestRef.current += 1;
     setForm(EMPTY_FORM);
@@ -137,24 +189,54 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
   if (!open) return null;
 
   const fallbackStatus = view.connections[0]?.credentialStatus;
-  const source = selected?.credentialStatus?.source || fallbackStatus?.source || 'missing';
+  const source = credentialStatus?.source || 'missing';
   const secureAvailable =
-    (selected?.credentialStatus?.backend || fallbackStatus?.backend)?.available !== false;
+    (credentialStatus?.backend || fallbackStatus?.backend)?.available !== false;
   const keyDisabled = pending !== '' || credentialLoading || !secureAvailable;
-  const canFetch = source === 'env' || Boolean(form.apiKey.trim());
-  const keyHint = source === 'env'
+  const canFetch = Boolean(form.apiKey.trim()) || (
+    credentialEndpointMatches && (source === 'env' || source === 'secure-store')
+  );
+  const keyHint = credentialOwner && !credentialEndpointMatches
     ? form.apiKey
-      ? '密钥已安全保存；当前实际使用环境变量 MAKO_API_KEY'
-      : '当前实际使用环境变量 MAKO_API_KEY；此连接尚未保存独立密钥'
-    : selected?.credentialStatus?.label || '新连接尚未保存凭证';
+      ? 'Base URL 尚未保存；刷新模型列表只使用当前表单中的 API Key'
+      : 'Base URL 尚未保存；请输入 API Key 后刷新，避免把已保存凭据发送到新地址'
+    : source === 'env'
+      ? form.apiKey
+        ? '密钥已安全保存；当前实际使用环境变量 MAKO_API_KEY'
+        : '当前实际使用环境变量 MAKO_API_KEY；此连接尚未保存独立密钥'
+      : credentialStatus?.label || (credentialOwner && !credentialRefChanged
+        ? `复用“${credentialOwner.name}”的${credentialOwner.credentialStatus?.label || '网关凭据'}`
+        : '此凭据来源尚未保存 API Key');
 
   function update(field, value) {
-    setForm((current) => ({ ...current, [field]: value }));
+    setForm((current) => field === 'kind' && value !== 'chat'
+      ? {
+          ...current,
+          kind: value,
+          imageInput: false,
+          toolSupport: false,
+          reasoningEffortSupport: 'unsupported',
+        }
+      : { ...current, [field]: value });
     if (field === 'baseUrl' || field === 'apiKey') {
       setCatalog([]);
       setCatalogWarnings([]);
       setCatalogFetchedAt('');
     }
+  }
+
+  function selectCredentialRef(credentialRef) {
+    const owner = view.connections.find(
+      (connection) => connection.id === credentialRef.replace(/^connection:/, ''),
+    );
+    setForm((current) => ({
+      ...current,
+      credentialRef,
+      apiKey: '',
+      ...(owner && owner.id !== current.id ? { baseUrl: owner.baseUrl } : {}),
+    }));
+    setShowKey(false);
+    clearFeedback();
   }
 
   async function run(name, action) {
@@ -196,6 +278,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
       actions.fetchModels({
         ...(form.id ? { id: form.id } : {}),
         baseUrl: form.baseUrl,
+        ...(form.credentialRef ? { credentialRef: form.credentialRef } : {}),
         ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
       }),
     );
@@ -212,20 +295,33 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
 
   function requestCredentialDeletion() {
     if (!selected) return;
+    const affected = view.connections.filter(
+      (connection) => connection.credentialRef === selected.credentialRef,
+    );
+    const affectedNames = affected.map((connection) => `“${connection.name}”`).join('、');
     setConfirmation({
       kind: 'credential',
-      title: `删除“${selected.name}”的已保存凭证？`,
-      description: '连接配置会保留，但之后启动或重建模型运行时需要环境变量凭证，或重新保存 API 密钥。',
+      title: `删除 ${affected.length} 个 profile 共用的已保存凭证？`,
+      description: `将影响 ${affectedNames}。profile 配置会保留，但之后启动或重建模型运行时需要环境变量凭证，或重新保存 API Key。`,
       confirmLabel: '删除凭证',
     });
   }
 
   function requestConnectionDeletion() {
     if (!selected) return;
+    const shared = view.connections.filter(
+      (connection) => connection.credentialRef === selected.credentialRef,
+    );
+    const ownsCredential = selected.credentialRef === `connection:${selected.id}`;
+    const description = ownsCredential && shared.length > 1
+      ? `此 profile 是 ${shared.length} 个 profile 的共享凭据来源；请先为其它 profile 更换凭据来源。`
+      : ownsCredential
+        ? `将删除 ${endpointHost(selected.baseUrl)} 的 profile 配置及其已保存凭证。正在使用或作为新会话默认的 profile 不会被删除。`
+        : `将删除 ${endpointHost(selected.baseUrl)} 的 profile 配置；共享的网关凭据会保留。正在使用的 profile 不会被删除。`;
     setConfirmation({
       kind: 'connection',
-      title: `删除模型连接“${selected.name}”？`,
-      description: `将删除 ${endpointHost(selected.baseUrl)} 的连接配置及其已保存凭证。正在使用或作为新会话默认的连接不会被删除。`,
+      title: `删除模型 profile“${selected.name}”？`,
+      description,
       confirmLabel: '删除连接',
     });
   }
@@ -276,7 +372,7 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
                 </small>
               </button>
             ))}
-            <button className="button connection-create" type="button" onClick={() => selectConnection(null)}>新建连接</button>
+            <button className="button connection-create" type="button" onClick={createProfile}>新建模型 profile</button>
           </aside>
 
           <div className="connection-form">
@@ -288,14 +384,14 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
               <span>API 基础地址（Base URL）</span>
               <input
                 value={form.baseUrl}
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || Boolean(credentialOwner && credentialOwner.id !== form.id)}
                 spellCheck={false}
                 placeholder="https://api.example.com/v1"
                 onChange={(event) => update('baseUrl', event.target.value)}
               />
             </label>
             <p className="model-base-url-hint">
-              填写服务提供的 API 基础地址，例如 https://api.example.com/v1；下方显示实际请求地址。不会自动补 /v1。
+              填写网关地址或 API 基础地址；未包含版本路径时自动补 /v1。下方显示实际请求地址。
             </p>
             {endpointPreview ? (
               <div className="model-endpoint-preview" aria-label="实际请求地址">
@@ -305,6 +401,33 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
             ) : form.baseUrl.trim() ? (
               <p className="model-endpoint-invalid">请输入不含凭证、查询参数或片段的 http(s) 地址。</p>
             ) : null}
+            {credentialOwner && credentialOwner.id !== form.id ? (
+              <p className="model-base-url-hint">
+                此 profile 与“{credentialOwner.name}”共享网关地址和安全凭据。
+              </p>
+            ) : null}
+            {credentialOwner?.id === form.id && sharedProfileCount > 1 ? (
+              <p className="model-base-url-hint">
+                修改此网关地址会同步影响 {sharedProfileCount} 个共享 profile。
+              </p>
+            ) : null}
+            <label className="model-field">
+              <span>网关凭据</span>
+              <select
+                value={form.credentialRef}
+                disabled={Boolean(pending)}
+                onChange={(event) => selectCredentialRef(event.target.value)}
+              >
+                <option value={form.id ? `connection:${form.id}` : ''}>此 profile 的独立凭据</option>
+                {credentialOwners
+                  .filter((owner) => owner.id !== form.id)
+                  .map((owner) => (
+                    <option value={owner.credentialRef} key={owner.id}>
+                      复用“{owner.name}”的网关凭据
+                    </option>
+                  ))}
+              </select>
+            </label>
             <label className="model-field">
               <span>模型</span>
               <input list="connection-model-options" value={form.model} disabled={Boolean(pending)} spellCheck={false} onChange={(event) => update('model', event.target.value)} />
@@ -312,6 +435,26 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
                 {catalog.map((model) => <option value={model} key={model} />)}
               </datalist>
             </label>
+            <label className="model-field">
+              <span>用途</span>
+              <select value={form.kind} disabled={Boolean(pending)} onChange={(event) => update('kind', event.target.value)}>
+                <option value="chat">对话</option>
+                <option value="image">图像生成（待接入产物链）</option>
+                <option value="3d">3D 生成（待接入产物链）</option>
+              </select>
+            </label>
+            {form.kind === 'chat' ? (
+              <div className="model-capability-row">
+                <label>
+                  <input type="checkbox" checked={form.imageInput} disabled={Boolean(pending)} onChange={(event) => update('imageInput', event.target.checked)} />
+                  支持图片输入
+                </label>
+                <label>
+                  <input type="checkbox" checked={form.toolSupport} disabled={Boolean(pending)} onChange={(event) => update('toolSupport', event.target.checked)} />
+                  支持工具调用
+                </label>
+              </div>
+            ) : null}
             <div className="model-catalog-row">
               <button className="button" type="button" disabled={Boolean(pending) || !canFetch} onClick={refreshModels}>
                 {pending === 'models' ? '刷新中…' : '刷新模型列表'}
@@ -321,14 +464,16 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
                 {catalogFetchedAt ? `${catalogWarnings.length ? '；' : ''}${new Date(catalogFetchedAt).toLocaleString()}` : ''}
               </span>
             </div>
-            <label className="model-field">
-              <span>推理强度支持</span>
-              <select value={form.reasoningEffortSupport} disabled={Boolean(pending)} onChange={(event) => update('reasoningEffortSupport', event.target.value)}>
-                <option value="unknown">未知（仅自动）</option>
-                <option value="supported">支持低/中/高</option>
-                <option value="unsupported">不支持（仅自动）</option>
-              </select>
-            </label>
+            {form.kind === 'chat' ? (
+              <label className="model-field">
+                <span>推理强度支持</span>
+                <select value={form.reasoningEffortSupport} disabled={Boolean(pending)} onChange={(event) => update('reasoningEffortSupport', event.target.value)}>
+                  <option value="unknown">未声明（不发送）</option>
+                  <option value="supported">明确支持低/中/高</option>
+                  <option value="unsupported">不支持（不发送）</option>
+                </select>
+              </label>
+            ) : null}
             <div className="model-field">
               <label htmlFor="model-api-key">API Key</label>
               <div className="model-key-row">
@@ -355,10 +500,13 @@ export default function ModelAccessPanel({ open, onClose, view, actions }) {
               </div>
             </div>
             <p className="model-key-hint">{keyHint}</p>
+            {sharedProfileCount > 1 ? (
+              <p className="model-key-hint">更新或删除此 Key 会影响 {sharedProfileCount} 个共享 profile。</p>
+            ) : null}
             {message ? <div className="model-feedback" role="status">{message}</div> : null}
 
             <footer className="connection-actions">
-              {selected && selected.id !== view.currentId ? (
+              {selected && selected.kind === 'chat' && selected.id !== view.currentId ? (
                 <button className="button" type="button" disabled={Boolean(pending)} onClick={() => run('current', () => actions.setCurrent(selected.id))}>设为新会话默认</button>
               ) : null}
               {selected ? (

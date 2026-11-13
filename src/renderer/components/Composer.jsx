@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import AttachmentTray from './AttachmentTray.jsx';
 
 const actionLabels = {
@@ -8,6 +7,12 @@ const actionLabels = {
   recovering: '恢复中',
   resume: '恢复',
 };
+
+const profileGroups = [
+  { kind: 'chat', label: '对话' },
+  { kind: 'image', label: '图像生成' },
+  { kind: '3d', label: '3D 生成' },
+];
 
 function SendIcon() {
   return (
@@ -88,26 +93,12 @@ export default function Composer({
     pendingModelSettings?.reasoningEffort || modelSnapshot?.requestedReasoningEffort || 'auto';
   const selectedConnection = connections.find((item) => item.id === selectedConnectionId);
   const reasoningSupported = selectedConnection?.reasoningEffortSupport === 'supported';
-  const [modelDraft, setModelDraft] = useState(selectedModel);
-
-  useEffect(() => {
-    setModelDraft(selectedModel);
-  }, [selectedConnectionId, selectedModel]);
-
-  function applyModelDraft() {
-    const model = modelDraft.trim();
-    if (!model || !selectedConnectionId) {
-      setModelDraft(selectedModel);
-      return;
-    }
-    if (model !== selectedModel) {
-      onModelSettings({
-        connectionId: selectedConnectionId,
-        model,
-        reasoningEffort: selectedEffort,
-      });
-    }
-  }
+  const canAttachImages = imageSupport && selectedConnection?.imageInput === true;
+  const attachmentHint = !imageSupport
+    ? '添加图片（需在能力设置中开启 image_support）'
+    : selectedConnection?.imageInput !== true
+      ? '添加图片（当前模型 profile 未声明支持图片输入）'
+      : '添加图片';
 
   return (
     <form
@@ -135,83 +126,70 @@ export default function Composer({
             id="attach-button"
             className="icon-button attach-button"
             type="button"
-            aria-label={imageSupport ? '添加图片' : '添加图片（需在配置中开启 image_support）'}
-            title={imageSupport ? '添加图片' : '添加图片（需在 ~/.mako/mako.config.json 开启 image_support）'}
-            disabled={!imageSupport || !canSubmit}
+            aria-label={attachmentHint}
+            title={attachmentHint}
+            disabled={!canAttachImages || !canSubmit}
             onClick={onAttach}
           >
             <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
-          <div className="composer-model-control">
-            <select
-              className="composer-model-select"
-              aria-label="模型连接"
-              disabled={!canSubmit || modelSettingsPending || connections.length === 0}
-              value={selectedConnectionId}
-              title={selectedConnection ? `${selectedConnection.name} · ${selectedModel}` : selectedModel}
-              onChange={(event) => {
-                const connection = connections.find((item) => item.id === event.target.value);
-                if (!connection) return;
-                onModelSettings({
-                  connectionId: connection.id,
-                  model: connection.model,
-                  reasoningEffort:
-                    selectedEffort !== 'auto' && connection.reasoningEffortSupport !== 'supported'
-                      ? 'auto'
-                      : selectedEffort,
-                });
-              }}
-            >
-              {connections.map((connection) => (
-                <option value={connection.id} key={connection.id}>
-                  {connection.name}
-                </option>
-              ))}
-            </select>
-            <input
-              className="composer-model-input"
-              aria-label="模型"
-              list="composer-model-options"
-              value={modelDraft}
-              disabled={!canSubmit || modelSettingsPending || !selectedConnectionId}
-              spellCheck={false}
-              onChange={(event) => setModelDraft(event.target.value)}
-              onBlur={applyModelDraft}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  applyModelDraft();
-                  event.currentTarget.blur();
-                } else if (event.key === 'Escape') {
-                  setModelDraft(selectedModel);
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-            <datalist id="composer-model-options">
-              {[...new Set(connections.map((connection) => connection.model))].map((model) => (
-                <option value={model} key={model} />
-              ))}
-            </datalist>
-          </div>
           <select
-            className="composer-reasoning-select"
-            aria-label="推理强度"
-            disabled={!canSubmit || modelSettingsPending || !modelSnapshot}
-            value={selectedEffort}
-            onChange={(event) => onModelSettings({
-              connectionId: selectedConnectionId,
-              model: selectedModel,
-              reasoningEffort: event.target.value,
-            })}
+            className="composer-model-select"
+            aria-label="模型 profile"
+            disabled={!canSubmit || modelSettingsPending || connections.length === 0}
+            value={selectedConnectionId}
+            title={selectedConnection ? `${selectedConnection.name} · ${selectedModel}` : selectedModel}
+            onChange={(event) => {
+              const connection = connections.find((item) => item.id === event.target.value);
+              if (!connection || connection.kind !== 'chat') return;
+              const resetsReasoning =
+                selectedEffort !== 'auto' && connection.reasoningEffortSupport !== 'supported';
+              onModelSettings({
+                connectionId: connection.id,
+                model: connection.model,
+                reasoningEffort: resetsReasoning ? 'auto' : selectedEffort,
+                reasoningReset: resetsReasoning,
+              });
+            }}
           >
-            <option value="auto">自动</option>
-            <option value="low" disabled={!reasoningSupported}>低</option>
-            <option value="medium" disabled={!reasoningSupported}>中</option>
-            <option value="high" disabled={!reasoningSupported}>高</option>
+            {profileGroups.map((group) => {
+              const profiles = connections.filter((connection) => connection.kind === group.kind);
+              return profiles.length ? (
+                <optgroup label={group.label} key={group.kind}>
+                  {profiles.map((connection) => (
+                    <option
+                      value={connection.id}
+                      key={connection.id}
+                      disabled={connection.kind !== 'chat'}
+                    >
+                      {connection.name} · {connection.model}
+                      {connection.kind !== 'chat' ? '（待接入）' : ''}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null;
+            })}
           </select>
+          {reasoningSupported ? (
+            <select
+              className="composer-reasoning-select"
+              aria-label="推理强度"
+              disabled={!canSubmit || modelSettingsPending || !modelSnapshot}
+              value={selectedEffort}
+              onChange={(event) => onModelSettings({
+                connectionId: selectedConnectionId,
+                model: selectedModel,
+                reasoningEffort: event.target.value,
+              })}
+            >
+              <option value="auto">自动</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </select>
+          ) : null}
         </div>
         {running ? (
           <div className="composer-running-actions">
