@@ -41,11 +41,23 @@ function modelSnapshotForConnection(connection, model = connection.model, effort
 }
 
 function listModelConnections(loaded, credentials) {
+  const bindingConfirmed = loaded.config.credential_binding_confirmed !== false;
+  const viewCredentials = bindingConfirmed
+    ? credentials
+    : {
+        describe() {
+          return {
+            source: 'missing',
+            label: '请保存连接以确认凭证绑定',
+            backend: credentials.backend?.(),
+          };
+        },
+      };
   return {
     ok: true,
     currentId: loaded.config.current_model_connection_id,
     connections: loaded.config.model_connections.map((connection) =>
-      connectionView(connection, credentials)),
+      connectionView(connection, viewCredentials)),
   };
 }
 

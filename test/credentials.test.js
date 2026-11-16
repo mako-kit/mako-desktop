@@ -9,8 +9,9 @@ const { createCredentials } = require('../src/credentials');
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-credentials-'));
-  const authPath = path.join(root, 'auth.json');
+  const authPath = path.join(root, 'home', '.mako', 'auth.json');
   const storePath = path.join(root, 'credentials.enc.json');
+  fs.mkdirSync(path.dirname(authPath), { recursive: true });
   const safeStorage = {
     isEncryptionAvailable: () => true,
     getSelectedStorageBackend: () => 'gnome_libsecret',
@@ -24,7 +25,6 @@ function fixture() {
     safeStorage,
     credentials(options = {}) {
       return createCredentials({
-        authPath,
         storePath,
         safeStorage,
         env: {},
@@ -132,27 +132,27 @@ test('Linux basic_text and unknown backends fail closed', () => {
   }
 });
 
-test('legacy plaintext auth migrates once into ciphertext and is removed', () => {
+test('shared plaintext auth is never consumed, migrated, or deleted', () => {
   const item = fixture();
   fs.writeFileSync(item.authPath, JSON.stringify({ api_key: 'legacy-secret' }));
   try {
     const credentials = item.credentials();
-    assert.deepEqual(credentials.resolve(), { key: 'legacy-secret', source: 'secure-store' });
-    assert.equal(fs.existsSync(item.authPath), false);
-    assert.equal(fs.readFileSync(item.storePath, 'utf8').includes('legacy-secret'), false);
+    assert.deepEqual(credentials.resolve(), { key: null, source: 'missing' });
+    assert.equal(fs.readFileSync(item.authPath, 'utf8'), JSON.stringify({ api_key: 'legacy-secret' }));
+    assert.equal(fs.existsSync(item.storePath), false);
   } finally {
     item.cleanup();
   }
 });
 
-test('legacy plaintext is never consumed when secure storage is unavailable', () => {
+test('shared plaintext auth stays untouched when secure storage is unavailable', () => {
   const item = fixture();
   fs.writeFileSync(item.authPath, JSON.stringify({ api_key: 'legacy-secret' }));
   try {
     const credentials = item.credentials({
       safeStorage: { isEncryptionAvailable: () => false },
     });
-    assert.deepEqual(credentials.resolve(), { key: null, source: 'legacy-plaintext-detected' });
+    assert.deepEqual(credentials.resolve(), { key: null, source: 'secure-store-unavailable' });
     assert.equal(fs.existsSync(item.authPath), true);
   } finally {
     item.cleanup();

@@ -386,7 +386,7 @@ main → renderer（统一走 mako:message）
 优先级建议：
 
 ```text
-环境变量（非敏感覆盖） > ~/.mako/mako.config.json > 默认值
+环境变量（非敏感覆盖） > 本应用 app.getPath('userData')/mako.config.json > 默认值
 ```
 
 允许字段：`base_url`、`model`、`taskdir`、`workspace`。

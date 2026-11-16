@@ -3,6 +3,8 @@
 > 状态：**待总架构审核放行**。
 > 上位依据：`xt-line/docs/工程准则.md`；`mako-kit/docs/arch/mako-core架构决策-v1.md`；`mako-core/include/mako_core.h`。
 > 前置：V1 已完成 desktop ↔ core v8 的真实闭环，本轮不重做 V1，也不扩展 core 能力。
+>
+> 后续裁决：本文早期的共享 `~/.mako` 与明文 `auth.json` 方案已废止。现行实现以本应用 `app.getPath('userData')/mako.config.json` 和 `credentials.enc.json` 为唯一持久化边界；详见 `../model-connections-mvp.md` 的“宿主隔离与兼容边界”。
 
 ## 0. 一句话
 

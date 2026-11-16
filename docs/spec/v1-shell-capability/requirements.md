@@ -10,7 +10,7 @@
 |---|---|---|
 | A1 | 历史查看 | `mako_load`/`mako_resume` 不重放事件；壳解析 TaskMemo 或自存转录都违反第十五条。**本期不做历史回放**，记为 core 需求 K1 |
 | A2 | 审批“记住选择” | 审批策略只在 core（头文件“Approval policy remains entirely inside core”）。**不做按工具记住**；改为会话级 `approval_mode` 切换，由 core 执行。按工具记住记为 core 需求 K3 |
-| A3 | Skills/MCP 开关存储 | 写在共享配置 `~/.mako/mako.config.json` 的条目上（`enabled: false`），壳传给 core 前过滤并剥除该字段；CLI 跟进记为后续 |
+| A3 | Skills/MCP 开关存储 | 写在本应用 `app.getPath('userData')/mako.config.json` 的条目上（`enabled: false`），壳传给 core 前过滤并剥除该字段；其它宿主配置不参与 |
 | A4 | 打包 | 本期只做 dylib / worker 的运行时定位与启动自检；打包工具（electron-builder）按第十六条由架构安装后再出包 |
 
 ## 1. 能力归属总表
@@ -74,7 +74,7 @@
 
 ### R6 Skills / MCP 管理
 - R6.1 设置面板“能力”页列出共享配置中的 `mcp_servers`（name、command、args、env 变量**名**、effect）与 `skill_dir`（路径、目录是否存在）。env 只显示变量名，不显示值。
-- R6.2 每项有开关；切换写回 `~/.mako/mako.config.json`（只改该条目的 `enabled` / 顶层 `skill_enabled`，其余字段原样保留）。
+- R6.2 每项有开关；切换写回本应用 `app.getPath('userData')/mako.config.json`（只改该条目的 `enabled` / 顶层 `skill_enabled`，其余字段原样保留）。
 - R6.3 传给 core 前：过滤 `enabled === false` 的 MCP 条目并剥除 `enabled` 字段（core 的 `CabiMcpServer` 为 `deny_unknown_fields`）；`skill_enabled === false` 时不传 `skill_dir`。
 - R6.4 生效时机：空闲时立即重建当前会话 engine；运行中在本回合结束后生效，面板显示“待生效”。
 - R6.5 显示的是“配置了什么”，不是“core 实际装配成功了什么”（K6）；面板明确标注。

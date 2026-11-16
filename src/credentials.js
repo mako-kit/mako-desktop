@@ -1,12 +1,10 @@
 'use strict';
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { writeJsonAtomic } = require('./json-file');
 const { LEGACY_CONNECTION_ID } = require('./config');
 
-const AUTH_RELATIVE_PATH = path.join('.mako', 'auth.json');
 const STORE_FILE = 'credentials.enc.json';
 const STORE_VERSION = 1;
 const SECURE_LINUX_BACKENDS = new Set([
@@ -15,10 +13,6 @@ const SECURE_LINUX_BACKENDS = new Set([
   'kwallet5',
   'kwallet6',
 ]);
-
-function defaultAuthPath(homeDir = os.homedir()) {
-  return path.join(homeDir, AUTH_RELATIVE_PATH);
-}
 
 function defaultStorePath(userDataDir) {
   if (!userDataDir) throw new Error('userDataDir is required for credential storage');
@@ -47,22 +41,9 @@ function readStore(storePath) {
   return stored;
 }
 
-function readLegacyKey(authPath) {
-  const stored = readJson(authPath);
-  if (stored === null) return null;
-  if (
-    !stored || typeof stored !== 'object' || Array.isArray(stored) ||
-    typeof stored.api_key !== 'string' || stored.api_key.trim() === ''
-  ) {
-    throw new Error('invalid legacy auth file');
-  }
-  return stored.api_key.trim();
-}
-
 function createCredentials({
   userDataDir,
   storePath = userDataDir ? defaultStorePath(userDataDir) : null,
-  authPath = defaultAuthPath(),
   env = process.env,
   safeStorage = null,
   platform = process.platform,
@@ -121,24 +102,7 @@ function createCredentials({
     return { ok: true, saved: true };
   }
 
-  function migrateLegacy(credentialRef) {
-    if (credentialRef !== defaultRef || !fs.existsSync(authPath)) return null;
-    if (!backend().available) return { ok: false, source: 'legacy-plaintext-detected' };
-    try {
-      const key = readLegacyKey(authPath);
-      if (!key) return null;
-      const saved = saveEncrypted(credentialRef, key);
-      if (!saved.ok) return saved;
-      fs.unlinkSync(authPath);
-      return { ok: true };
-    } catch (_error) {
-      return { ok: false, source: 'legacy-plaintext-detected' };
-    }
-  }
-
   function readStored(credentialRef = defaultRef) {
-    const migration = migrateLegacy(credentialRef);
-    if (migration && !migration.ok) return { key: null, source: migration.source };
     if (!backend().available) return { key: null, source: 'secure-store-unavailable' };
     let store;
     try {
@@ -174,7 +138,6 @@ function createCredentials({
       env: '来自环境变量 MAKO_API_KEY',
       'secure-store': '已安全保存',
       'secure-store-unavailable': '系统安全凭证存储不可用',
-      'legacy-plaintext-detected': '发现旧明文凭证，等待安全迁移',
       unreadable: '安全凭证无法读取，请重新保存',
       missing: '未配置',
     };
@@ -211,7 +174,6 @@ function createCredentials({
   }
 
   return Object.freeze({
-    authPath,
     storePath,
     backend,
     resolve,
@@ -223,9 +185,7 @@ function createCredentials({
 }
 
 module.exports = {
-  AUTH_RELATIVE_PATH,
   STORE_FILE,
   createCredentials,
-  defaultAuthPath,
   defaultStorePath,
 };

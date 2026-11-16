@@ -13,13 +13,16 @@ const LEGACY_CONNECTION_ID = 'legacy-default';
 const MODEL_CONNECTIONS_VERSION = 1;
 const REASONING_SUPPORT = Object.freeze(['unknown', 'supported', 'unsupported']);
 const MODEL_KINDS = Object.freeze(['chat', 'image', '3d']);
-const CONFIG_RELATIVE_PATH = path.join('.mako', 'mako.config.json');
+const CONFIG_FILE = 'mako.config.json';
 const API_KEY_PLACEHOLDER = '${MAKO_API_KEY}';
 const ANY_PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const APPROVAL_MODES = Object.freeze(['read-only', 'on-request', 'full-access']);
 
-function defaultConfigPath(homeDir = os.homedir()) {
-  return path.join(homeDir, CONFIG_RELATIVE_PATH);
+function defaultConfigPath(userDataDir) {
+  if (!userDataDir) {
+    throw new Error('userDataDir is required for the default config path');
+  }
+  return path.join(userDataDir, CONFIG_FILE);
 }
 
 function readConfigFile(configPath) {
@@ -242,16 +245,19 @@ function loadConfig({
   userDataDir,
   env = process.env,
   homeDir = os.homedir(),
-  configPath = defaultConfigPath(homeDir),
+  configPath,
 } = {}) {
   if (!userDataDir) {
     throw new Error('userDataDir is required');
   }
 
-  const fileConfig = readConfigFile(configPath);
+  const resolvedConfigPath = configPath || defaultConfigPath(userDataDir);
+
+  const fileConfig = readConfigFile(resolvedConfigPath);
   assertApiKeyField(fileConfig);
+  const configuredBaseUrl = expandEnv(stringField(fileConfig, 'base_url'), env);
   const legacyBaseUrl = normalizeBaseUrl(choose(
-      expandEnv(stringField(fileConfig, 'base_url'), env),
+      configuredBaseUrl,
       env.MAKO_BASE_URL,
       DEFAULT_BASE_URL,
     ));
@@ -267,6 +273,7 @@ function loadConfig({
   const currentConnection = modelConnections.connections.find(
     (connection) => connection.id === modelConnections.currentId,
   );
+  const explicitLegacyEndpoint = configuredBaseUrl.trim() !== '';
   const config = {
     base_url: currentConnection.base_url,
     model: currentConnection.model,
@@ -274,6 +281,7 @@ function loadConfig({
     model_connections_version: MODEL_CONNECTIONS_VERSION,
     model_connections: modelConnections.connections,
     current_model_connection_id: modelConnections.currentId,
+    credential_binding_confirmed: !modelConnections.migrated || explicitLegacyEndpoint,
     taskdir: resolvePath(
       choose(
         expandEnv(stringField(fileConfig, 'taskdir'), env),
@@ -300,7 +308,7 @@ function loadConfig({
     model_context_profiles: modelContextProfilesField(fileConfig),
   };
 
-  return { config, configPath };
+  return { config, configPath: resolvedConfigPath };
 }
 
 function booleanField(config, field, fallback) {

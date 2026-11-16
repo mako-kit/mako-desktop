@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadConfig } = require('../src/config');
+const { defaultConfigPath, loadConfig } = require('../src/config');
+const { createCredentials } = require('../src/credentials');
 const { RuntimeController, RUNTIME_STATES } = require('../src/runtime');
 const { Session } = require('../src/session');
 const { CODES } = require('../src/binding');
@@ -38,7 +39,7 @@ function memoryCredentials({ key = TEST_KEY, source = 'auth', saveResult } = {})
   let current = { key, source };
   const saves = [];
   return {
-    authPath: '/tmp/mako-runtime-auth.json',
+    storePath: '/tmp/mako-runtime-user-data/credentials.enc.json',
     saves,
     resolve() {
       return { ...current };
@@ -247,6 +248,104 @@ test('boot with no credential stays operable and never creates an engine', () =>
     assert.match(state.startupIssue.message, /未找到可用的模型凭证/);
   } finally {
     harness.cleanup();
+  }
+});
+
+test('an unconfigured private host never rebinds an old legacy credential to a derived endpoint', async () => {
+  const root = tempRoot();
+  const home = path.join(root, 'home');
+  const userDataDir = path.join(root, 'userData');
+  const configPath = defaultConfigPath(userDataDir);
+  const sharedConfigPath = path.join(home, '.mako', 'mako.config.json');
+  fs.mkdirSync(path.dirname(sharedConfigPath), { recursive: true });
+  const sharedConfig = JSON.stringify({
+    base_url: 'https://old-gateway.example/v1',
+    model: 'old-model',
+  });
+  fs.writeFileSync(sharedConfigPath, sharedConfig);
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(`encrypted:${value}`, 'utf8'),
+    decryptString: (value) => value.toString('utf8').slice('encrypted:'.length),
+  };
+  const credentials = createCredentials({ userDataDir, env: {}, safeStorage, platform: 'darwin' });
+  assert.equal(credentials.save('old-private-key').saved, true);
+  const storeBefore = fs.readFileSync(credentials.storePath);
+  const sentKeys = [];
+  const fetchCalls = [];
+  let bindingCreations = 0;
+  class FakeRegistry {}
+  class FakeManager {
+    constructor(options) {
+      this.options = options;
+    }
+
+    boot() {
+      this.options.engineCreate('{}');
+    }
+
+    publishSessions() {}
+  }
+  const makeController = () => new RuntimeController({
+    userDataDir,
+    configPath,
+    credentials,
+    loadConfig: (options) => loadConfig({ ...options, env: {}, homeDir: home }),
+    createBinding: () => {
+      bindingCreations += 1;
+      return {
+        engineCreateWithApiKey(_configJson, key) {
+          sentKeys.push(key);
+          return {};
+        },
+      };
+    },
+    SessionManager: FakeManager,
+    SessionRegistry: FakeRegistry,
+    resolveCoreLibrary: () => ({ path: '/fake/libmako_core.dylib', tried: [] }),
+    fetchImpl: async (url, options) => {
+      fetchCalls.push({ url, options });
+      return new Response(JSON.stringify({ object: 'list', data: [{ id: 'fake' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  try {
+    const unconfigured = makeController();
+    assert.equal(unconfigured.boot().runtimeState, RUNTIME_STATES.NEEDS_CREDENTIAL);
+    assert.equal(bindingCreations, 0);
+    assert.deepEqual(sentKeys, []);
+    assert.equal(fs.existsSync(configPath), false);
+    assert.equal(fs.readFileSync(sharedConfigPath, 'utf8'), sharedConfig);
+    assert.deepEqual(fs.readFileSync(credentials.storePath), storeBefore);
+    assert.deepEqual(unconfigured.getModelCredential('legacy-default'), {
+      ok: true,
+      key: '',
+      stored: false,
+      envOverride: false,
+    });
+    assert.equal(unconfigured.deleteModelCredential('legacy-default').ok, false);
+    assert.deepEqual(fs.readFileSync(credentials.storePath), storeBefore);
+    assert.equal((await unconfigured.fetchModels({ id: 'legacy-default' })).kind, 'missing_key');
+    assert.deepEqual(fetchCalls, []);
+    assert.equal((await unconfigured.fetchModels({
+      id: 'legacy-default',
+      apiKey: 'one-shot-key',
+    })).ok, true);
+    assert.equal(fetchCalls[0].options.headers.Authorization, 'Bearer one-shot-key');
+    assert.equal(fetchCalls[0].options.headers.Authorization.includes('old-private-key'), false);
+
+    writeConfig(configPath, {
+      base_url: 'https://old-gateway.example/v1',
+      model: 'old-model',
+    });
+    const confirmed = makeController();
+    assert.equal(confirmed.boot().runtimeState, RUNTIME_STATES.READY);
+    assert.deepEqual(sentKeys, ['old-private-key']);
+    assert.deepEqual(fs.readFileSync(credentials.storePath), storeBefore);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

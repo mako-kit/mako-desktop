@@ -9,6 +9,7 @@ const {
   API_KEY_PLACEHOLDER,
   DEFAULT_BASE_URL,
   DEFAULT_MODEL,
+  defaultConfigPath,
   loadConfig,
   toCoreConfig,
   updateModelConfig,
@@ -17,11 +18,13 @@ const {
 function makeHome(prefix = 'mako-config-') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const home = path.join(root, 'home');
-  const configPath = path.join(home, '.mako', 'mako.config.json');
+  const userDataDir = path.join(root, 'userData');
+  const configPath = path.join(userDataDir, 'mako.config.json');
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   return {
     root,
     home,
+    userDataDir,
     configPath,
     write(value) {
       const raw = typeof value === 'string' ? value : JSON.stringify(value);
@@ -34,7 +37,7 @@ test('uses built-in defaults when the config file is absent', () => {
   const fixture = makeHome();
   try {
     const loaded = loadConfig({
-      userDataDir: '/tmp/user-data',
+      userDataDir: fixture.userDataDir,
       env: { MAKO_API_KEY: 'must-not-be-read-by-config' },
       homeDir: fixture.home,
     });
@@ -43,11 +46,69 @@ test('uses built-in defaults when the config file is absent', () => {
     assert.equal(Object.hasOwn(loaded, 'apiKey'), false);
     assert.equal(loaded.config.base_url, DEFAULT_BASE_URL);
     assert.equal(loaded.config.model, DEFAULT_MODEL);
-    assert.equal(loaded.config.taskdir, path.resolve('/tmp/user-data/task'));
-    assert.equal(loaded.config.workspace, path.resolve('/tmp/user-data/workspace'));
+    assert.equal(loaded.config.taskdir, path.join(fixture.userDataDir, 'task'));
+    assert.equal(loaded.config.workspace, path.join(fixture.userDataDir, 'workspace'));
     assert.equal(Object.hasOwn(loaded.config, 'api_key'), false);
     assert.equal(Object.hasOwn(loaded.config, 'workspace_root'), false);
     assert.equal(JSON.stringify(loaded).includes('must-not-be-read-by-config'), false);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('the default config is app-private and never falls back to shared or sibling hosts', () => {
+  const fixture = makeHome('mako-private-config-');
+  const sharedPath = path.join(fixture.home, '.mako', 'mako.config.json');
+  const makerPath = path.join(
+    fixture.home,
+    'Library',
+    'Preferences',
+    'Cavo',
+    'Cavo Studio',
+    'mako.config.json',
+  );
+  const shared = JSON.stringify({ base_url: 'https://shared.invalid/v1', model: 'shared' });
+  const maker = JSON.stringify({ base_url: 'https://maker.invalid/v1', model: 'maker' });
+  fs.mkdirSync(path.dirname(sharedPath), { recursive: true });
+  fs.mkdirSync(path.dirname(makerPath), { recursive: true });
+  fs.writeFileSync(sharedPath, shared);
+  fs.writeFileSync(makerPath, maker);
+  try {
+    const expectedPath = path.join(fixture.userDataDir, 'mako.config.json');
+    assert.equal(defaultConfigPath(fixture.userDataDir), expectedPath);
+    const missing = loadConfig({
+      userDataDir: fixture.userDataDir,
+      env: {},
+      homeDir: fixture.home,
+    });
+    assert.equal(missing.configPath, expectedPath);
+    assert.equal(missing.config.base_url, DEFAULT_BASE_URL);
+    assert.equal(missing.config.model, DEFAULT_MODEL);
+    assert.equal(missing.config.credential_binding_confirmed, false);
+    assert.equal(fs.existsSync(expectedPath), false);
+    assert.equal(fs.readFileSync(sharedPath, 'utf8'), shared);
+    assert.equal(fs.readFileSync(makerPath, 'utf8'), maker);
+
+    fixture.write({ base_url: 'https://desktop.example/v1', model: 'desktop' });
+    const privateConfig = loadConfig({
+      userDataDir: fixture.userDataDir,
+      env: {},
+      homeDir: fixture.home,
+    });
+    assert.equal(privateConfig.config.base_url, 'https://desktop.example/v1');
+    assert.equal(privateConfig.config.model, 'desktop');
+    assert.equal(privateConfig.config.credential_binding_confirmed, true);
+    assert.equal(fs.readFileSync(sharedPath, 'utf8'), shared);
+    assert.equal(fs.readFileSync(makerPath, 'utf8'), maker);
+
+    fixture.write({ base_url: '${UNSET_ENDPOINT}', model: 'placeholder-only' });
+    const unresolved = loadConfig({
+      userDataDir: fixture.userDataDir,
+      env: {},
+      homeDir: fixture.home,
+    });
+    assert.equal(unresolved.config.base_url, DEFAULT_BASE_URL);
+    assert.equal(unresolved.config.credential_binding_confirmed, false);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -61,7 +122,7 @@ test('accepts the fixed api_key placeholder without treating it as a credential 
   });
   try {
     const loaded = loadConfig({
-      userDataDir: '/tmp/user-data',
+      userDataDir: fixture.userDataDir,
       env: {},
       homeDir: fixture.home,
     });
@@ -80,7 +141,7 @@ test('rejects plaintext keys, other placeholders, empty values and non-strings w
     fixture.write({ api_key: apiKey });
     try {
       assert.throws(
-        () => loadConfig({ userDataDir: '/tmp/user-data', env: {}, homeDir: fixture.home }),
+        () => loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home }),
         (err) => {
           assert.match(err.message, /api_key/);
           assert.match(err.message, /MAKO_API_KEY/);
@@ -105,7 +166,7 @@ test('environment overrides defaults without reintroducing workspace_root or the
   };
   const fixture = makeHome();
   try {
-    const loaded = loadConfig({ userDataDir: '/tmp/user-data', env, homeDir: fixture.home });
+    const loaded = loadConfig({ userDataDir: fixture.userDataDir, env, homeDir: fixture.home });
     const coreConfig = toCoreConfig(loaded.config);
 
     assert.equal(loaded.config.taskdir, path.resolve('/tmp/mako-task'));
@@ -138,7 +199,7 @@ test('reads config values, expands placeholders and tilde, and config wins over 
   };
 
   try {
-    const loaded = loadConfig({ userDataDir: '/tmp/user-data', env, homeDir: fixture.home });
+    const loaded = loadConfig({ userDataDir: fixture.userDataDir, env, homeDir: fixture.home });
     assert.equal(loaded.config.base_url, 'https://config.example/v1');
     assert.equal(loaded.config.model, 'config-model');
     assert.equal(loaded.config.taskdir, path.join(fixture.home, '.mako', 'task'));
@@ -158,7 +219,7 @@ test('falls back field by field when the config file omits a value', () => {
   };
 
   try {
-    const loaded = loadConfig({ userDataDir: '/tmp/user-data', env, homeDir: fixture.home });
+    const loaded = loadConfig({ userDataDir: fixture.userDataDir, env, homeDir: fixture.home });
     assert.equal(loaded.config.base_url, 'https://config.example/v1');
     assert.equal(loaded.config.model, 'env-model');
     assert.equal(loaded.config.taskdir, path.resolve('/tmp/env-task'));
@@ -173,12 +234,12 @@ test('rejects malformed config files instead of silently using defaults', () => 
   try {
     fixture.write('{not json');
     assert.throws(
-      () => loadConfig({ userDataDir: '/tmp/user-data', env: {}, homeDir: fixture.home }),
+      () => loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home }),
       /invalid JSON/,
     );
     fixture.write([]);
     assert.throws(
-      () => loadConfig({ userDataDir: '/tmp/user-data', env: {}, homeDir: fixture.home }),
+      () => loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home }),
       /JSON object/,
     );
   } finally {
@@ -200,7 +261,7 @@ test('loadConfig validates capability fields from the shared config', () => {
       },
     });
     const loaded = loadConfig({
-      userDataDir: path.join(fixture.root, 'ud'),
+      userDataDir: fixture.userDataDir,
       env: {},
       homeDir: fixture.home,
       configPath: fixture.configPath,
@@ -218,22 +279,22 @@ test('loadConfig validates capability fields from the shared config', () => {
 
     fixture.write({ approval_mode: 'yolo' });
     assert.throws(
-      () => loadConfig({ userDataDir: path.join(fixture.root, 'ud'), env: {}, homeDir: fixture.home }),
+      () => loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home }),
       /approval_mode/,
     );
     fixture.write({ mcp_servers: [{ name: 'x', enabled: 'no' }] });
     assert.throws(
-      () => loadConfig({ userDataDir: path.join(fixture.root, 'ud'), env: {}, homeDir: fixture.home }),
+      () => loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home }),
       /enabled must be a boolean/,
     );
     fixture.write({ host_tools: { allowed_origins: ['http://example.com'] } });
     assert.throws(
-      () => loadConfig({ userDataDir: path.join(fixture.root, 'ud'), env: {}, homeDir: fixture.home }),
+      () => loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home }),
       /exact public HTTPS origin/,
     );
     fixture.write({ host_tools: { exec_allowlist: ['sh -c'] } });
     assert.throws(
-      () => loadConfig({ userDataDir: path.join(fixture.root, 'ud'), env: {}, homeDir: fixture.home }),
+      () => loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home }),
       /program basename/,
     );
   } finally {
@@ -260,7 +321,7 @@ test('validates and forwards explicit model context profiles to core', () => {
     model_context_profiles: { fake: modelProfile },
   });
   try {
-    const loaded = loadConfig({ userDataDir: '/tmp/user-data', env: {}, homeDir: fixture.home });
+    const loaded = loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home });
     assert.deepEqual(loaded.config.context_profile, defaultProfile);
     assert.deepEqual(loaded.config.model_context_profiles, { fake: modelProfile });
     const core = toCoreConfig(loaded.config);
@@ -299,7 +360,7 @@ test('rejects malformed model context profiles before engine creation', () => {
     fixture.write({ context_profile: contextProfile });
     try {
       assert.throws(
-        () => loadConfig({ userDataDir: '/tmp/user-data', env: {}, homeDir: fixture.home }),
+        () => loadConfig({ userDataDir: fixture.userDataDir, env: {}, homeDir: fixture.home }),
         expected,
       );
     } finally {

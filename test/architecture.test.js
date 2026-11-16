@@ -86,6 +86,22 @@ test('the desktop process enforces one owner per taskdir', () => {
   assert.match(main, /app\.exit\(1\)/);
 });
 
+test('desktop config and credentials stay inside this app userData boundary', () => {
+  const pkg = JSON.parse(read('package.json'));
+  const config = read('src', 'config.js');
+  const credentials = read('src', 'credentials.js');
+  const main = read('src', 'main', 'index.js');
+  assert.equal(pkg.name, 'mako-desktop');
+  assert.equal(Object.hasOwn(pkg, 'productName'), false);
+  assert.equal(main.includes('app.setName'), false);
+  assert.match(config, /path\.join\(userDataDir, CONFIG_FILE\)/);
+  assert.match(main, /defaultConfigPath\(userDataDir\)/);
+  assert.match(credentials, /path\.join\(userDataDir, STORE_FILE\)/);
+  assert.equal(config.includes("path.join('.mako'"), false);
+  assert.equal(credentials.includes('auth.json'), false);
+  assert.equal(credentials.includes('unlinkSync'), false);
+});
+
 test('the renderer follows the electron-vite entry layout', () => {
   const pkg = JSON.parse(read('package.json'));
   const main = read('src', 'main', 'index.js');

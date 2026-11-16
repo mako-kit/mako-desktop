@@ -135,12 +135,19 @@ class RuntimeController {
 
   resolveCredential(snapshot = null) {
     const ref = snapshot?.credentialRef || this.currentConnection()?.credential_ref;
-    return this.credentials.resolve(ref);
+    const credential = this.credentials.resolve(ref);
+    if (
+      !snapshot &&
+      this.loadedConfig?.config.credential_binding_confirmed === false &&
+      credential.source !== 'env'
+    ) {
+      return { key: null, source: 'missing' };
+    }
+    return credential;
   }
 
   credentialIssue(credential) {
     if (credential.source === 'secure-store-unavailable') return '系统安全凭证存储不可用；请设置 MAKO_API_KEY';
-    if (credential.source === 'legacy-plaintext-detected') return '发现旧明文凭证，但安全迁移尚未完成';
     if (credential.source === 'unreadable') return '安全凭证无法读取，请重新保存';
     return '未找到可用的模型凭证，请配置模型连接';
   }
@@ -528,9 +535,12 @@ class RuntimeController {
   getModelCredential(id) {
     const connection = this.loadedConfig?.config.model_connections.find((item) => item.id === id);
     if (!connection) return { ok: false, message: '未知模型连接' };
+    if (this.loadedConfig.config.credential_binding_confirmed === false) {
+      return { ok: true, key: '', stored: false, envOverride: false };
+    }
     const stored = this.credentials.readStored(connection.credential_ref);
     const effective = this.credentials.describe(connection.credential_ref);
-    if (stored.source === 'unreadable' || stored.source === 'legacy-plaintext-detected') {
+    if (stored.source === 'unreadable') {
       return { ok: false, message: effective.label };
     }
     return {
@@ -618,6 +628,9 @@ class RuntimeController {
   deleteModelCredential(id) {
     const connection = this.loadedConfig?.config.model_connections.find((item) => item.id === id);
     if (!connection) return { ok: false, message: '未知模型连接' };
+    if (this.loadedConfig.config.credential_binding_confirmed === false) {
+      return { ok: false, message: '请先保存连接以确认凭证绑定' };
+    }
     const result = this.credentials.remove(connection.credential_ref);
     if (result.ok && result.deleted) this.markCredentialChanged(id, connection.credential_ref);
     return result;
@@ -671,7 +684,10 @@ class RuntimeController {
       : suppliedKey;
     const resolved = explicit
       ? { key: explicit }
-      : credentialMatchesEndpoint
+      : credentialMatchesEndpoint && (
+        this.loadedConfig.config.credential_binding_confirmed !== false ||
+        status?.source === 'env'
+      )
         ? this.credentials.resolve(credentialRef)
         : { key: null };
     return fetchModelCatalog({

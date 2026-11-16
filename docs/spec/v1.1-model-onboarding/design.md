@@ -3,6 +3,8 @@
 > 状态：**待总架构审核放行，未开始实现**。
 > 依据：`requirements.md`、`mako-core/include/mako_core.h`、当前 desktop 源码。
 > 前提：V1 的 desktop ↔ core v8 闭环已完成；本轮只在壳侧补模型接入配置、凭证、连接测试、运行时重试和错误动作，不改 core / C ABI / Host Protocol。
+>
+> 后续裁决：本文早期的共享 `~/.mako`、明文 `auth.json` 与临时环境注入设计已废止。现行实现以本应用 `app.getPath('userData')/mako.config.json`、`credentials.enc.json` 和显式 per-engine key C ABI 为准；详见 `../model-connections-mvp.md`。
 
 ## 0. 一句话
 

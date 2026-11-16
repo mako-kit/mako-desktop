@@ -41,7 +41,6 @@ function writeConfig(configPath, root, overrides = {}) {
 function makeHarness({ root, config = {}, initializeConfig = true } = {}) {
   const base = root || tempRoot();
   const configPath = path.join(base, 'mako.config.json');
-  const authPath = path.join(base, 'auth.json');
   const env = {};
   const messages = [];
   let bindingCreations = 0;
@@ -56,7 +55,6 @@ function makeHarness({ root, config = {}, initializeConfig = true } = {}) {
   };
   const credentials = createCredentials({
     userDataDir: base,
-    authPath,
     env,
     safeStorage,
     platform: 'darwin',
@@ -80,7 +78,6 @@ function makeHarness({ root, config = {}, initializeConfig = true } = {}) {
   return {
     root: base,
     configPath,
-    authPath,
     credentialStorePath: credentials.storePath,
     env,
     credentials,

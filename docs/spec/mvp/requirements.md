@@ -164,7 +164,7 @@
 
 验收标准：
 
-1. 非敏感配置 MAY 来自 `~/.mako/mako.config.json` 或环境变量；允许字段仅限 `base_url`、`model`、`taskdir`、`workspace` 等非敏感项。
+1. 非敏感配置 MAY 来自本应用 `app.getPath('userData')/mako.config.json` 或环境变量；不读取共享 `~/.mako` 或其它宿主配置；允许字段仅限 `base_url`、`model`、`taskdir`、`workspace` 等非敏感项。
 2. API key SHALL 只从 `process.env.MAKO_API_KEY` 读取；SHALL NOT 写入 config JSON、safeStorage、renderer、preload、日志、截图、交换区或仓库。
 3. `config_json` 传给 core 时 SHALL NOT 包含 `api_key` 字段。
 4. preload 暴露的 `window.mako` 契约保持不变；不得向 renderer 暴露 C ABI、环境变量、文件系统或 key。

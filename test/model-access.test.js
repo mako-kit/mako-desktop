@@ -34,7 +34,7 @@ function credentials(overrides = {}) {
 
 function loaded() {
   return {
-    configPath: '/home/u/.mako/mako.config.json',
+    configPath: '/Users/u/Library/Application Support/mako-desktop/mako.config.json',
     config: {
       base_url: 'http://127.0.0.1:1234/v1',
       model: 'fake',
@@ -45,20 +45,20 @@ function loaded() {
 test('describes an editable or read-only panel without returning a key', () => {
   const editable = describeModelAccess({
     loaded: loaded(),
-    authPath: '/home/u/.mako/auth.json',
+    authPath: '/Users/u/Library/Application Support/mako-desktop/credentials.enc.json',
     credentials: credentials(),
   });
   assert.equal(editable.readOnly, false);
   assert.equal(editable.baseUrl, 'http://127.0.0.1:1234/v1');
   assert.equal(editable.model, 'fake');
-  assert.equal(editable.configPath, '/home/u/.mako/mako.config.json');
-  assert.equal(editable.authPath, '/home/u/.mako/auth.json');
+  assert.equal(editable.configPath, '/Users/u/Library/Application Support/mako-desktop/mako.config.json');
+  assert.equal(editable.authPath, '/Users/u/Library/Application Support/mako-desktop/credentials.enc.json');
   assert.equal(JSON.stringify(editable).includes('sk-auth-key'), false);
 
   const readOnly = describeModelAccess({
     loaded: null,
-    configPath: '/home/u/.mako/mako.config.json',
-    authPath: '/home/u/.mako/auth.json',
+    configPath: '/Users/u/Library/Application Support/mako-desktop/mako.config.json',
+    authPath: '/Users/u/Library/Application Support/mako-desktop/credentials.enc.json',
     credentials: credentials(),
     configError: 'invalid JSON',
   });
@@ -66,8 +66,8 @@ test('describes an editable or read-only panel without returning a key', () => {
   assert.equal(readOnly.baseUrl, '');
   assert.equal(readOnly.model, '');
   assert.equal(readOnly.configError, 'invalid JSON');
-  assert.equal(readOnly.configPath, '/home/u/.mako/mako.config.json');
-  assert.equal(readOnly.authPath, '/home/u/.mako/auth.json');
+  assert.equal(readOnly.configPath, '/Users/u/Library/Application Support/mako-desktop/mako.config.json');
+  assert.equal(readOnly.authPath, '/Users/u/Library/Application Support/mako-desktop/credentials.enc.json');
 });
 
 test('validates and normalizes base_url and model fields', () => {

@@ -70,7 +70,7 @@ function createRuntimeController() {
   const userDataDir = app.getPath('userData');
   return new RuntimeController({
     userDataDir,
-    configPath: defaultConfigPath(),
+    configPath: defaultConfigPath(userDataDir),
     credentials: createCredentials({ userDataDir, safeStorage }),
     loadConfig,
     createBinding,
@@ -204,7 +204,8 @@ function thumbnailFor(filePath) {
 async function pickImages() {
   const loaded = controller?.getLoadedConfig();
   if (!loaded || !loaded.config.image_support) {
-    return { ok: false, message: '当前配置未开启图片输入：请在 ~/.mako/mako.config.json 设置 "image_support": true（模型需支持图片）' };
+    const configPath = loaded?.configPath || controller?.configPath || '本应用配置文件';
+    return { ok: false, message: `当前配置未开启图片输入：请在 ${configPath} 设置 "image_support": true（模型需支持图片）` };
   }
   const result = await dialog.showOpenDialog(window, {
     properties: ['openFile', 'multiSelections'],

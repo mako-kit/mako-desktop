@@ -40,7 +40,7 @@
 
 ### 3.1 非敏感网关与模型 profile 元数据
 
-连接继续存放在 `~/.mako/mako.config.json`。新字段如下；示例值只表达形状，不冻结具体 ID 生成实现：
+连接存放在本宿主的 `app.getPath('userData')/mako.config.json`。当前应用身份保持 `mako-desktop`，因此 macOS 默认绝对路径为 `/Users/<user>/Library/Application Support/mako-desktop/mako.config.json`。Mako Desktop 不读写共享 `~/.mako/mako.config.json`，也绝不读写 Maker 的 `/Users/<user>/Library/Preferences/Cavo/Cavo Studio/mako.config.json`。新字段如下；示例值只表达形状，不冻结具体 ID 生成实现：
 
 ```json
 {
@@ -113,18 +113,13 @@
 
 每次 core 接受新 run 时，renderer 时间线条目绑定一份不可变的当次有效快照；后来切换只影响后续新消息。session registry 持久化当前会话下一次恢复要使用的最后有效快照。由于当前 core 不回放旧对话，本 MVP 不另造一份 transcript；进程重启后只承诺在会话标题/SessionPanel/Composer 显示持久化快照，不伪造已消失的旧消息。待 core 提供稳定 run ID 与历史回放后，再补跨重启的逐回合快照映射。
 
-### 3.3 兼容迁移
+### 3.3 宿主隔离与兼容边界
 
-首次读取没有 `model_connections_version` 的旧 config 时：
+配置路径只由本应用的 `userData` 决定。显式注入 `configPath` 的测试/开发入口继续只读取该精确路径，不构成产品回退链。共享 `~/.mako/mako.config.json` 无法证明属于本应用，因此即使本应用私有配置缺失，也不得读取、复制、覆盖或删除它；Maker 或其它宿主的配置同理。本轮不自动迁移这些文件，原件保持不变。
 
-1. 用旧版当时实际解析出的 `base_url/model` 创建一条名为“默认连接”的稳定 legacy connection；
-2. 写入 `model_connections_version/model_connections/current_model_connection_id`，保留旧字段和所有未知字段；
-3. 已有 session 若没有 `modelSnapshot`，在打开 engine 前一次性复制该默认连接快照并写回；
-4. 任何校验或写入失败都保留原文件，进入可恢复错误，不用部分迁移数据启动 engine。
+本应用私有配置已经存在且含明确 `model_connections/current_model_connection_id`，或旧格式私有文件显式写有非空 `base_url` 时，该 endpoint 视为用户已确认；旧格式继续沿用稳定 `legacy-default` 兼容契约。新文件始终优先且不被其它路径覆盖。私有配置缺失、地址完全由内建默认值推导时，可在设置中显示占位 profile，但它的凭证绑定视为未确认：不得把 `credentials.enc.json` 中历史 `connection:legacy-default` 密文自动发送到推导出的默认 endpoint，模型目录刷新也不得回退该密文。只有用户在本应用设置中显式保存 endpoint 后，才允许该明确 endpoint 使用对应私有密文；本次输入 key 与明确的 `MAKO_API_KEY` 环境来源不受此历史密文保护影响。
 
-旧 auth 形状 `{ "api_key": "..." }` 只作为待迁移的遗留明文检测，不再作为 runtime 凭证来源。安全后端可用时，main 可做一次性迁移：读入内存 → `safeStorage.encryptString()` → 原子写入密文 store → 解密校验 → 删除旧明文文件；任一步失败都 fail closed，不创建 engine。安全后端不可用时不得读取或继续使用旧明文 key，只允许环境变量临时来源，并提示用户处理遗留文件。迁移完成前不能报告 `configured`。
-
-旧 `MAKO_BASE_URL` / `MAKO_MODEL` 若参与了旧版实际解析，只用于生成这一次迁移快照。named connections 启用后不再暗中覆盖 UI 中的连接字段；若进程仍存在这两个变量，设置页显示“named connections 已忽略 legacy 模型环境变量”。这样不会出现 UI 显示 A、engine 实际使用 env B。
+共享 `~/.mako/auth.json` 同样不具备本应用归属证明。Desktop 不读取、不迁移、不删除该文件，也不把它作为凭证状态来源。现有本应用 `app.getPath('userData')/credentials.enc.json`、`sessions.json` 和会话目录保持原路径、格式和保护方式；不改应用身份，以免丢失既有凭证或会话。
 
 ## 4. 凭证模型与环境变量
 
@@ -165,7 +160,6 @@ UI/IPC 只返回以下状态：
 - `configured`：该 credential reference 有可解密的 safeStorage 密文；
 - `env-override`：实际使用全局 `MAKO_API_KEY`；
 - `secure-store-unavailable`：OS 安全后端不可用，只能使用环境变量；
-- `legacy-plaintext-detected`：发现旧 `auth.json`，但尚未安全迁移；
 - `unreadable`：密文文件、密文或解密过程无效。
 
 config 与密文 store 不是一个可原子提交的文件，跨文件操作使用明确的部分成功语义：保存连接时先原子写非敏感 config，再加密、解密校验并原子替换 ciphertext；前者失败时不碰 store，后者失败时保留旧 ciphertext（新连接则保持 missing），返回 `ok=false / configSaved=true / savedKey=false` 和“连接配置已保存，但 API Key 未保存”，不能报告完整成功。删除时先移除 config 引用，再清理 ciphertext；清理失败的 orphan ciphertext 因 ID 永不复用而不可达，返回“连接已删除、密文待清理”，不能报告完整成功。
