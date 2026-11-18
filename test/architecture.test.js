@@ -262,23 +262,26 @@ test('light and dark surfaces use neutral semantic tokens and preserve selectabl
   const styles = read('src', 'renderer', 'styles.css');
   const main = read('src', 'main', 'index.js');
 
-  assert.match(styles, /--bg: #15181d;/);
-  assert.match(styles, /--sidebar-bg: #1c2026;/);
-  assert.match(styles, /--accent: #f3a06d;/);
-  assert.match(styles, /--accent-foreground: #171a1f;/);
-  assert.match(styles, /--bg: #f3f5f7;/);
-  assert.match(styles, /--sidebar-bg: #e9edf1;/);
-  assert.match(styles, /--accent: #b94f22;/);
-  assert.match(styles, /--accent-foreground: #ffffff;/);
+  assert.match(styles, /--bg: #181c1e;/);
+  assert.match(styles, /--sidebar-bg: #22282b;/);
+  assert.match(styles, /--panel-strong: #2b3236;/);
+  assert.match(styles, /--bg: #f6f6f7;/);
+  assert.match(styles, /--sidebar-bg: #ffffff;/);
+  assert.match(styles, /--panel-strong: #f1f3f4;/);
+  assert.match(styles, /--brand: #81d8d0;/);
+  assert.match(styles, /--button-bg: #81d8d0;/);
+  assert.match(styles, /--button-foreground: #173f3c;/);
+  assert.match(styles, /--accent: #146e69;/);
+  assert.match(styles, /--accent-soft: #e5f7f4;/);
   assert.match(styles, /--focus-ring: var\(--accent\);/);
-  for (const candidate of ['#3366ee', '#087e8b', '#16784b', '#c44458', '#c45a2a']) {
+  for (const candidate of ['#81d8d0', '#f28b61', '#f4a078', '#e5be3a', '#7a3b42', '#4a9db0', '#3366ee', '#087e8b', '#16784b', '#c44458']) {
     assert.ok(styles.includes(candidate), candidate);
   }
   for (const rejected of ['#f7f4ee', '#eeeae2', '#fffefb', '#1d2322', '#232a28']) {
     assert.equal(styles.includes(rejected), false, rejected);
   }
-  assert.match(main, /dark: '#1c2026'/);
-  assert.match(main, /light: '#e9edf1'/);
+  assert.match(main, /dark: '#22282b'/);
+  assert.match(main, /light: '#ffffff'/);
   assert.match(styles, /body \{[\s\S]*?user-select: none;/);
   assert.match(styles, /input,[\s\S]*?\.event-body,[\s\S]*?user-select: text;/);
   assert.match(styles, /\.model-path-row code,[\s\S]*?\.error-detail,[\s\S]*?\.diagnostic-banner details/);
@@ -288,16 +291,22 @@ test('settings expose real appearance and persistent accent choices without fake
   const sidebar = read('src', 'renderer', 'components', 'Sidebar.jsx');
   const theme = read('src', 'renderer', 'hooks', 'useTheme.js');
 
-  for (const label of ['跟随系统', '浅色', '深色', '清蓝', '湖青', '松绿', '暖红', '暖橘']) {
+  for (const label of ['跟随系统', '浅色', '深色']) {
     assert.ok(sidebar.includes(label), label);
+  }
+  for (const label of ['蒂芙尼蓝 · 默认', '亮暖橙', '透亮杏橙', '琥珀黄', '赤霞珠红', '冰川蓝 · V1', '清蓝', '湖青', '松绿', '莓红']) {
+    assert.ok(theme.includes(label), label);
   }
   assert.match(sidebar, /aria-pressed=\{themePreference === option\.value\}/);
   assert.match(sidebar, /aria-pressed=\{accentPreference === option\.value\}/);
   assert.equal(sidebar.includes('语言'), false);
-  assert.match(theme, /const ACCENT_STORAGE_KEY = 'mako\.accent'/);
-  assert.match(theme, /return accentValues\.has\(stored\) \? stored : 'orange'/);
+  assert.match(theme, /const LEGACY_ACCENT_STORAGE_KEY = 'mako\.accent'/);
+  assert.match(theme, /light: 'mako\.accent\.light'/);
+  assert.match(theme, /dark: 'mako\.accent\.dark'/);
+  assert.match(theme, /rose: 'coral'/);
+  assert.match(theme, /warm: 'coral'/);
   assert.match(theme, /document\.documentElement\.dataset\.accent = accent/);
-  assert.match(theme, /window\.localStorage\.setItem\(ACCENT_STORAGE_KEY, value\)/);
+  assert.match(theme, /window\.localStorage\.setItem\(ACCENT_STORAGE_KEYS\[storageMode\], value\)/);
 });
 
 test('the composer selects configured model profiles and only shows declared reasoning', () => {

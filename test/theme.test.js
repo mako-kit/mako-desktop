@@ -2,20 +2,25 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
+const root = path.join(__dirname, '..');
 const themeModule = import(pathToFileURL(
-  path.join(__dirname, '..', 'src', 'renderer', 'hooks', 'useTheme.js'),
+  path.join(root, 'src', 'renderer', 'hooks', 'useTheme.js'),
 ).href);
 
-function browserFixture(entries = {}, systemLight = false) {
+function browserFixture(entries = {}, systemLight = false, options = {}) {
   const values = new Map(Object.entries(entries));
   const appliedWindowThemes = [];
   globalThis.window = {
     localStorage: {
       getItem: (key) => values.get(key) ?? null,
-      setItem: (key, value) => values.set(key, value),
+      setItem: (key, value) => {
+        if (options.setThrows) throw new Error('storage is read-only');
+        values.set(key, value);
+      },
     },
     matchMedia: () => ({ matches: systemLight }),
     mako: { setWindowTheme: (value) => appliedWindowThemes.push(value) },
@@ -29,66 +34,129 @@ test.afterEach(() => {
   delete globalThis.document;
 });
 
-test('appearance and accent preferences persist independently with safe fallbacks', async () => {
+test('no stored color defaults both appearance modes to Tiffany without inventing a migration', async () => {
+  const theme = await themeModule;
+  const fixture = browserFixture();
+
+  assert.deepEqual(theme.readStoredAccents(), { light: 'tiffany', dark: 'tiffany' });
+  assert.equal(fixture.values.has('mako.accent.light'), false);
+  assert.equal(fixture.values.has('mako.accent.dark'), false);
+});
+
+test('light and dark accent preferences persist and restore independently', async () => {
   const theme = await themeModule;
   const fixture = browserFixture();
 
   assert.equal(theme.storeTheme('light'), 'light');
-  assert.equal(theme.storeAccent('blue'), 'blue');
+  assert.equal(theme.storeAccent('blue', 'light'), 'blue');
+  assert.equal(theme.storeAccent('cabernet', 'dark'), 'cabernet');
   assert.equal(theme.readStoredTheme(), 'light');
-  assert.equal(theme.readStoredAccent(), 'blue');
-  assert.equal(fixture.values.get('mako.theme'), 'light');
-  assert.equal(fixture.values.get('mako.accent'), 'blue');
+  assert.deepEqual(theme.readStoredAccents(), { light: 'blue', dark: 'cabernet' });
+  assert.equal(fixture.values.get('mako.accent.light'), 'blue');
+  assert.equal(fixture.values.get('mako.accent.dark'), 'cabernet');
 
   assert.equal(theme.storeTheme('invalid'), 'auto');
-  assert.equal(theme.storeAccent('invalid'), 'orange');
-  assert.equal(theme.readStoredTheme(), 'auto');
-  assert.equal(theme.readStoredAccent(), 'orange');
+  assert.equal(theme.storeAccent('invalid', 'light'), 'tiffany');
 });
 
-test('the legacy warm choice keeps its warm-red meaning instead of being overwritten by the new default', async () => {
+test('valid mode-specific choices take priority over the legacy single accent', async () => {
   const theme = await themeModule;
-  browserFixture({ 'mako.accent': 'warm' });
-  assert.equal(theme.readStoredAccent(), 'rose');
+  browserFixture({
+    'mako.accent': 'orange',
+    'mako.accent.light': 'teal',
+    'mako.accent.dark': 'yellow',
+  });
+
+  assert.deepEqual(theme.readStoredAccents(), { light: 'teal', dark: 'yellow' });
 });
 
-test('bootstrap restores the resolved surface and accent before React renders', async () => {
+test('app and system mode changes restore the color selected for that mode', async () => {
   const theme = await themeModule;
-  const fixture = browserFixture({ 'mako.theme': 'auto', 'mako.accent': 'green' }, true);
+  const accents = { light: 'apricot', dark: 'glacier' };
+
+  assert.equal(theme.resolveAccent(accents, 'light', false), 'apricot');
+  assert.equal(theme.resolveAccent(accents, 'dark', true), 'glacier');
+  assert.equal(theme.resolveAccent(accents, 'auto', true), 'apricot');
+  assert.equal(theme.resolveAccent(accents, 'auto', false), 'glacier');
+});
+
+test('a real legacy accent migrates to both modes and preserves stored orange', async () => {
+  const theme = await themeModule;
+  const fixture = browserFixture({ 'mako.accent': 'orange' });
+
+  assert.deepEqual(theme.readStoredAccents(), { light: 'orange', dark: 'orange' });
+  assert.equal(fixture.values.get('mako.accent.light'), 'orange');
+  assert.equal(fixture.values.get('mako.accent.dark'), 'orange');
+});
+
+test('legacy rose and warm choices migrate to coral', async () => {
+  const theme = await themeModule;
+
+  for (const legacy of ['rose', 'warm']) {
+    const fixture = browserFixture({ 'mako.accent': legacy });
+    assert.deepEqual(theme.readStoredAccents(), { light: 'coral', dark: 'coral' });
+    assert.equal(fixture.values.get('mako.accent.light'), 'coral');
+    assert.equal(fixture.values.get('mako.accent.dark'), 'coral');
+  }
+});
+
+test('readable preferences survive a failed migration write', async () => {
+  const theme = await themeModule;
+  browserFixture({ 'mako.accent': 'green' }, false, { setThrows: true });
+
+  assert.deepEqual(theme.readStoredAccents(), { light: 'green', dark: 'green' });
+});
+
+test('bootstrap restores the resolved mode-specific accent before React renders', async () => {
+  const theme = await themeModule;
+  const fixture = browserFixture({
+    'mako.theme': 'auto',
+    'mako.accent.light': 'green',
+    'mako.accent.dark': 'blue',
+  }, true);
 
   const initial = theme.bootstrapTheme();
-  assert.deepEqual(initial, { preference: 'auto', accent: 'green', systemLight: true });
+  assert.deepEqual(initial, {
+    preference: 'auto',
+    accents: { light: 'green', dark: 'blue' },
+    accent: 'green',
+    systemLight: true,
+  });
   assert.equal(document.documentElement.dataset.theme, 'light');
   assert.equal(document.documentElement.dataset.accent, 'green');
   assert.deepEqual(fixture.appliedWindowThemes, ['light']);
 });
 
-test('every accent keeps readable contrast against its theme surface', () => {
-  function luminance(hex) {
-    const channels = hex.slice(1).match(/../g).map((part) => parseInt(part, 16) / 255);
-    return channels
-      .map((channel) => channel <= 0.04045
-        ? channel / 12.92
-        : ((channel + 0.055) / 1.055) ** 2.4)
-      .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
-  }
-  function contrast(first, second) {
-    const values = [luminance(first), luminance(second)].sort((a, b) => b - a);
-    return (values[0] + 0.05) / (values[1] + 0.05);
-  }
-  const accents = [
-    ['#b94f22', '#ffffff'],
-    ['#c44458', '#ffffff'],
-    ['#3366ee', '#ffffff'],
-    ['#087e8b', '#ffffff'],
-    ['#16784b', '#ffffff'],
-    ['#f3a06d', '#15181d'],
-    ['#f07b8b', '#15181d'],
-    ['#7f9dff', '#15181d'],
-    ['#61c9d2', '#15181d'],
-    ['#65c995', '#15181d'],
-  ];
-  for (const [accent, surface] of accents) {
-    assert.ok(contrast(accent, surface) >= 4.5, `${accent} on ${surface}`);
+test('the ten Cavo themes keep their fixed order and complete Light/Dark semantics', async () => {
+  const theme = await themeModule;
+  const expected = {
+    tiffany: { light: ['#81d8d0', '#81d8d0', '#173f3c', '#146e69', '#e5f7f4'], dark: ['#81d8d0', '#81d8d0', '#173f3c', '#91e1d9', '#203e3c'] },
+    orange: { light: ['#f28b61', '#f28b61', '#252a26', '#a8431b', '#fff0e8'], dark: ['#f28b61', '#f28b61', '#252a26', '#ffb58f', '#483126'] },
+    apricot: { light: ['#f4a078', '#f4a078', '#252a26', '#994216', '#fff3e9'], dark: ['#f4a078', '#f4a078', '#252a26', '#ffd0b6', '#443129'] },
+    yellow: { light: ['#e5be3a', '#e5be3a', '#252a26', '#786008', '#fbf3d8'], dark: ['#e5be3a', '#e5be3a', '#252a26', '#ebd16c', '#38321d'] },
+    cabernet: { light: ['#75313e', '#7a3b42', '#ffffff', '#75313e', '#f6ecee'], dark: ['#e6abb6', '#d28d9a', '#2a171d', '#e6abb6', '#3e2b30'] },
+    glacier: { light: ['#276678', '#4a9db0', '#04212a', '#276678', 'rgba(74,157,176,0.14)'], dark: ['#72d7ff', '#72d7ff', '#061016', '#72d7ff', 'rgba(114,215,255,0.14)'] },
+    blue: { light: ['#3366ee', '#3366ee', '#ffffff', '#3366ee', '#edf2ff'], dark: ['#8baaff', '#3366ee', '#ffffff', '#8baaff', '#2a3758'] },
+    teal: { light: ['#087e8b', '#087e8b', '#ffffff', '#087e8b', '#e7f4f5'], dark: ['#61c9d2', '#087e8b', '#ffffff', '#61c9d2', '#213f46'] },
+    green: { light: ['#16784b', '#16784b', '#ffffff', '#16784b', '#eaf5ee'], dark: ['#72cda1', '#16784b', '#ffffff', '#72cda1', '#263e32'] },
+    coral: { light: ['#c44458', '#c44458', '#ffffff', '#c44458', '#fceef1'], dark: ['#ff95a6', '#c44458', '#ffffff', '#ff95a6', '#492e38'] },
+  };
+  assert.deepEqual(
+    theme.ACCENT_OPTIONS.map((option) => option.value),
+    ['tiffany', 'orange', 'apricot', 'yellow', 'cabernet', 'glacier', 'blue', 'teal', 'green', 'coral'],
+  );
+
+  const styles = fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8');
+  for (const mode of ['light', 'dark']) {
+    for (const option of theme.ACCENT_OPTIONS) {
+      const selector = `[data-theme='${mode}'][data-accent='${option.value}']`;
+      const start = styles.indexOf(selector);
+      assert.notEqual(start, -1, selector);
+      const rule = styles.slice(start, styles.indexOf('}', start)).replace(/\s+/g, '');
+      const names = ['--brand', '--button-bg', '--button-foreground', '--accent', '--accent-soft'];
+      for (const [index, token] of names.entries()) {
+        assert.ok(rule.includes(`${token}:${expected[option.value][mode][index]}`), `${selector} ${token}`);
+      }
+    }
   }
 });

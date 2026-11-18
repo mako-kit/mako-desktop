@@ -1,10 +1,45 @@
 import { useEffect, useState } from 'react';
 
 const THEME_STORAGE_KEY = 'mako.theme';
-const ACCENT_STORAGE_KEY = 'mako.accent';
+const LEGACY_ACCENT_STORAGE_KEY = 'mako.accent';
+const ACCENT_STORAGE_KEYS = Object.freeze({
+  light: 'mako.accent.light',
+  dark: 'mako.accent.dark',
+});
+const DEFAULT_ACCENT = 'tiffany';
 const themeValues = new Set(['auto', 'light', 'dark']);
-const accentValues = new Set(['blue', 'teal', 'green', 'rose', 'orange']);
 const lightSchemeQuery = '(prefers-color-scheme: light)';
+
+export const ACCENT_OPTIONS = Object.freeze([
+  { value: 'tiffany', label: '蒂芙尼蓝 · 默认' },
+  { value: 'orange', label: '亮暖橙' },
+  { value: 'apricot', label: '透亮杏橙' },
+  { value: 'yellow', label: '琥珀黄' },
+  { value: 'cabernet', label: '赤霞珠红' },
+  { value: 'glacier', label: '冰川蓝 · V1' },
+  { value: 'blue', label: '清蓝' },
+  { value: 'teal', label: '湖青' },
+  { value: 'green', label: '松绿' },
+  { value: 'coral', label: '莓红' },
+]);
+
+const accentValues = new Set(ACCENT_OPTIONS.map((option) => option.value));
+const legacyAccentAliases = Object.freeze({
+  rose: 'coral',
+  warm: 'coral',
+  pine: 'green',
+});
+
+function normalizeAccent(value) {
+  const normalized = legacyAccentAliases[value] || value;
+  return accentValues.has(normalized) ? normalized : null;
+}
+
+function persistMigratedAccent(mode, value) {
+  try {
+    window.localStorage.setItem(ACCENT_STORAGE_KEYS[mode], value);
+  } catch (_err) {}
+}
 
 export function readStoredTheme() {
   try {
@@ -23,20 +58,41 @@ export function storeTheme(next) {
   return value;
 }
 
-export function readStoredAccent() {
+export function readStoredAccents() {
   try {
-    const stored = window.localStorage.getItem(ACCENT_STORAGE_KEY);
-    if (stored === 'warm') return 'rose';
-    return accentValues.has(stored) ? stored : 'orange';
+    const legacyStored = window.localStorage.getItem(LEGACY_ACCENT_STORAGE_KEY);
+    const legacyAccent = legacyStored === null ? null : normalizeAccent(legacyStored);
+    const colors = {};
+
+    for (const mode of ['light', 'dark']) {
+      const stored = window.localStorage.getItem(ACCENT_STORAGE_KEYS[mode]);
+      const storedAccent = stored === null ? null : normalizeAccent(stored);
+      const value = storedAccent || legacyAccent || DEFAULT_ACCENT;
+      colors[mode] = value;
+
+      // Only materialize a migration when a real legacy preference exists.
+      if (storedAccent === null && legacyAccent !== null) {
+        persistMigratedAccent(mode, legacyAccent);
+      } else if (stored !== null && storedAccent !== null && stored !== storedAccent) {
+        persistMigratedAccent(mode, storedAccent);
+      }
+    }
+    return colors;
   } catch (_err) {
-    return 'orange';
+    return { light: DEFAULT_ACCENT, dark: DEFAULT_ACCENT };
   }
 }
 
-export function storeAccent(next) {
-  const value = next === 'warm' ? 'rose' : accentValues.has(next) ? next : 'orange';
+export function readStoredAccent(mode = 'light') {
+  const colors = readStoredAccents();
+  return colors[mode] || DEFAULT_ACCENT;
+}
+
+export function storeAccent(next, mode = 'light') {
+  const value = normalizeAccent(next) || DEFAULT_ACCENT;
+  const storageMode = mode === 'dark' ? 'dark' : 'light';
   try {
-    window.localStorage.setItem(ACCENT_STORAGE_KEY, value);
+    window.localStorage.setItem(ACCENT_STORAGE_KEYS[storageMode], value);
   } catch (_err) {}
   return value;
 }
@@ -45,24 +101,34 @@ export function resolveTheme(preference, systemLight) {
   return preference === 'auto' ? (systemLight ? 'light' : 'dark') : preference;
 }
 
+export function resolveAccent(accents, preference, systemLight) {
+  return accents[resolveTheme(preference, systemLight)] || DEFAULT_ACCENT;
+}
+
 export function bootstrapTheme() {
   const preference = readStoredTheme();
-  const accent = readStoredAccent();
+  const accents = readStoredAccents();
   const media = window.matchMedia(lightSchemeQuery);
   const resolved = resolveTheme(preference, media.matches);
+  const accent = resolveAccent(accents, preference, media.matches);
   document.documentElement.dataset.theme = resolved;
   document.documentElement.dataset.accent = accent;
   try {
     window.mako?.setWindowTheme(resolved);
   } catch (_err) {}
-  return { preference, accent, systemLight: media.matches };
+  return { preference, accents, accent, systemLight: media.matches };
 }
 
 export function useTheme(initialTheme) {
+  const initialAccent = initialTheme.accent || DEFAULT_ACCENT;
   const [preference, setPreferenceState] = useState(initialTheme.preference);
-  const [accent, setAccentState] = useState(initialTheme.accent || 'orange');
+  const [accents, setAccents] = useState(initialTheme.accents || {
+    light: initialAccent,
+    dark: initialAccent,
+  });
   const [systemLight, setSystemLight] = useState(initialTheme.systemLight);
   const resolved = resolveTheme(preference, systemLight);
+  const accent = resolveAccent(accents, preference, systemLight);
 
   useEffect(() => {
     const media = window.matchMedia(lightSchemeQuery);
@@ -89,8 +155,8 @@ export function useTheme(initialTheme) {
   }
 
   function setAccent(next) {
-    const value = storeAccent(next);
-    setAccentState(value);
+    const value = storeAccent(next, resolved);
+    setAccents((current) => ({ ...current, [resolved]: value }));
   }
 
   return { preference, setPreference, accent, setAccent };

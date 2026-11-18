@@ -1,18 +1,11 @@
 import { useRef } from 'react';
 import { usePopover } from '../hooks/usePopover.js';
+import { ACCENT_OPTIONS } from '../hooks/useTheme.js';
 
 const appearanceOptions = [
   { value: 'auto', label: '跟随系统' },
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' },
-];
-
-const accentOptions = [
-  { value: 'blue', label: '清蓝' },
-  { value: 'teal', label: '湖青' },
-  { value: 'green', label: '松绿' },
-  { value: 'rose', label: '暖红' },
-  { value: 'orange', label: '暖橘' },
 ];
 
 function SettingsIcon() {
@@ -89,7 +82,7 @@ export default function Sidebar({
           <section className="settings-section" aria-labelledby="accent-heading">
             <h3 id="accent-heading">主题色</h3>
             <div className="accent-choices" role="group" aria-label="主题色">
-              {accentOptions.map((option) => (
+              {ACCENT_OPTIONS.map((option) => (
                 <button
                   className="accent-choice"
                   type="button"

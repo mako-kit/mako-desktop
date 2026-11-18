@@ -47,6 +47,7 @@ export default function Conversation({
 
       {streaming.text ? (
         <article className="event event-assistant streaming" aria-label="正在生成回复">
+          <div className="assistant-label" aria-hidden="true"><span>m</span> Mako</div>
           <MarkdownBody text={streaming.text} />
           <span className="streaming-cursor" aria-hidden="true" />
         </article>
@@ -54,7 +55,7 @@ export default function Conversation({
 
       {loading.visible ? (
         <div className="event event-assistant loading" role="status" aria-live="polite">
-          <span className="loading-spinner" aria-hidden="true" />
+          <span className="loading-brand" aria-hidden="true">V</span>
           <span>{loading.label}</span>
         </div>
       ) : null}

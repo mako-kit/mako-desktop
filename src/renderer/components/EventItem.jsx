@@ -76,7 +76,7 @@ export default function EventItem({
 }) {
   if (item.kind === 'user') {
     return (
-      <article className="event event-user">
+      <article className="event event-user" aria-label="你的消息">
         {item.source === 'queue' ? <div className="event-tag">来自队列</div> : null}
         {item.steer === 'injected' ? <div className="event-tag">已插入当前回合</div> : null}
         {Array.isArray(item.images) && item.images.length > 0 ? (
@@ -95,7 +95,8 @@ export default function EventItem({
 
   if (item.kind === 'assistant') {
     return (
-      <article className="event event-assistant">
+      <article className="event event-assistant" aria-label="Mako 回复">
+        <div className="assistant-label" aria-hidden="true"><span>m</span> Mako</div>
         <MarkdownBody text={item.text} />
         <ArtifactCards text={item.text} />
       </article>
