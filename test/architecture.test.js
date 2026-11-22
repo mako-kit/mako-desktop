@@ -268,13 +268,14 @@ test('light and dark surfaces use neutral semantic tokens and preserve selectabl
   assert.match(styles, /--bg: #f6f6f7;/);
   assert.match(styles, /--sidebar-bg: #ffffff;/);
   assert.match(styles, /--panel-strong: #f1f3f4;/);
-  assert.match(styles, /--brand: #81d8d0;/);
-  assert.match(styles, /--button-bg: #81d8d0;/);
-  assert.match(styles, /--button-foreground: #173f3c;/);
-  assert.match(styles, /--accent: #146e69;/);
-  assert.match(styles, /--accent-soft: #e5f7f4;/);
+  assert.match(styles, /--brand: #6c8cff;/);
+  assert.match(styles, /--button-bg: #6c8cff;/);
+  assert.match(styles, /--button-fill: linear-gradient\(90deg, #6c8cff 0%, #b18cff 100%\);/);
+  assert.match(styles, /--button-foreground: #141827;/);
+  assert.match(styles, /--accent: #4e57bd;/);
+  assert.match(styles, /--accent-soft: #eff0ff;/);
   assert.match(styles, /--focus-ring: var\(--accent\);/);
-  for (const candidate of ['#81d8d0', '#f28b61', '#f4a078', '#e5be3a', '#7a3b42', '#4a9db0', '#3366ee', '#087e8b', '#16784b', '#c44458']) {
+  for (const candidate of ['#6c8cff', '#b18cff', '#fb7185', '#81d8d0', '#f28b61', '#f4a078', '#e5be3a', '#7a3b42', '#4a9db0', '#3366ee', '#087e8b', '#16784b', '#c44458']) {
     assert.ok(styles.includes(candidate), candidate);
   }
   for (const rejected of ['#f7f4ee', '#eeeae2', '#fffefb', '#1d2322', '#232a28']) {
@@ -294,7 +295,7 @@ test('settings expose real appearance and persistent accent choices without fake
   for (const label of ['跟随系统', '浅色', '深色']) {
     assert.ok(sidebar.includes(label), label);
   }
-  for (const label of ['蒂芙尼蓝 · 默认', '亮暖橙', '透亮杏橙', '琥珀黄', '赤霞珠红', '冰川蓝 · V1', '清蓝', '湖青', '松绿', '莓红']) {
+  for (const label of ['蓝紫激光渐变 · 默认', '蓝紫红激光渐变', '柔紫', '蒂芙尼蓝', '亮暖橙', '透亮杏橙', '琥珀黄', '赤霞珠红', '冰川蓝 · V1', '清蓝', '湖青', '松绿', '莓红']) {
     assert.ok(theme.includes(label), label);
   }
   assert.match(sidebar, /aria-pressed=\{themePreference === option\.value\}/);

@@ -34,11 +34,11 @@ test.afterEach(() => {
   delete globalThis.document;
 });
 
-test('no stored color defaults both appearance modes to Tiffany without inventing a migration', async () => {
+test('no stored color defaults both appearance modes to laser without inventing a migration', async () => {
   const theme = await themeModule;
   const fixture = browserFixture();
 
-  assert.deepEqual(theme.readStoredAccents(), { light: 'tiffany', dark: 'tiffany' });
+  assert.deepEqual(theme.readStoredAccents(), { light: 'laser', dark: 'laser' });
   assert.equal(fixture.values.has('mako.accent.light'), false);
   assert.equal(fixture.values.has('mako.accent.dark'), false);
 });
@@ -56,7 +56,7 @@ test('light and dark accent preferences persist and restore independently', asyn
   assert.equal(fixture.values.get('mako.accent.dark'), 'cabernet');
 
   assert.equal(theme.storeTheme('invalid'), 'auto');
-  assert.equal(theme.storeAccent('invalid', 'light'), 'tiffany');
+  assert.equal(theme.storeAccent('invalid', 'light'), 'laser');
 });
 
 test('valid mode-specific choices take priority over the legacy single accent', async () => {
@@ -68,6 +68,16 @@ test('valid mode-specific choices take priority over the legacy single accent', 
   });
 
   assert.deepEqual(theme.readStoredAccents(), { light: 'teal', dark: 'yellow' });
+});
+
+test('a stored Tiffany preference remains selected after the default changes', async () => {
+  const theme = await themeModule;
+  browserFixture({
+    'mako.accent.light': 'tiffany',
+    'mako.accent.dark': 'tiffany',
+  });
+
+  assert.deepEqual(theme.readStoredAccents(), { light: 'tiffany', dark: 'tiffany' });
 });
 
 test('app and system mode changes restore the color selected for that mode', async () => {
@@ -127,9 +137,12 @@ test('bootstrap restores the resolved mode-specific accent before React renders'
   assert.deepEqual(fixture.appliedWindowThemes, ['light']);
 });
 
-test('the ten Cavo themes keep their fixed order and complete Light/Dark semantics', async () => {
+test('the thirteen Cavo themes keep their fixed order and complete Light/Dark semantics', async () => {
   const theme = await themeModule;
   const expected = {
+    laser: { light: ['#6c8cff', '#6c8cff', '#141827', '#4e57bd', '#eff0ff'], dark: ['#6c8cff', '#6c8cff', '#141827', '#9cafff', '#293249'] },
+    gradient: { light: ['#6c8cff', '#6c8cff', '#141827', '#4e57bd', '#eff0ff'], dark: ['#6c8cff', '#6c8cff', '#141827', '#9cafff', '#293249'] },
+    lavender: { light: ['#b18cff', '#b18cff', '#241735', '#7250b2', '#f3eefc'], dark: ['#b18cff', '#b18cff', '#241735', '#b18cff', '#322b43'] },
     tiffany: { light: ['#81d8d0', '#81d8d0', '#173f3c', '#146e69', '#e5f7f4'], dark: ['#81d8d0', '#81d8d0', '#173f3c', '#91e1d9', '#203e3c'] },
     orange: { light: ['#f28b61', '#f28b61', '#252a26', '#a8431b', '#fff0e8'], dark: ['#f28b61', '#f28b61', '#252a26', '#ffb58f', '#483126'] },
     apricot: { light: ['#f4a078', '#f4a078', '#252a26', '#994216', '#fff3e9'], dark: ['#f4a078', '#f4a078', '#252a26', '#ffd0b6', '#443129'] },
@@ -143,7 +156,7 @@ test('the ten Cavo themes keep their fixed order and complete Light/Dark semanti
   };
   assert.deepEqual(
     theme.ACCENT_OPTIONS.map((option) => option.value),
-    ['tiffany', 'orange', 'apricot', 'yellow', 'cabernet', 'glacier', 'blue', 'teal', 'green', 'coral'],
+    ['laser', 'gradient', 'lavender', 'tiffany', 'orange', 'apricot', 'yellow', 'cabernet', 'glacier', 'blue', 'teal', 'green', 'coral'],
   );
 
   const styles = fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8');
@@ -159,4 +172,10 @@ test('the ten Cavo themes keep their fixed order and complete Light/Dark semanti
       }
     }
   }
+
+  assert.match(styles, /\[data-accent\] \{ --button-fill: var\(--button-bg\); \}/);
+  assert.match(styles, /\[data-accent='laser'\] \{ --button-fill: linear-gradient\(90deg, #6c8cff 0%, #b18cff 100%\); \}/);
+  assert.match(styles, /\[data-accent='gradient'\] \{ --button-fill: linear-gradient\(90deg, #6c8cff 0%, #b18cff 55%, #fb7185 100%\); \}/);
+  assert.match(styles, /\.button\.primary \{[\s\S]*?background: var\(--button-fill\);/);
+  assert.match(styles, /\.loading-brand \{[\s\S]*?color: var\(--brand\);/);
 });

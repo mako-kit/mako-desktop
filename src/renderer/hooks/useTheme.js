@@ -6,12 +6,15 @@ const ACCENT_STORAGE_KEYS = Object.freeze({
   light: 'mako.accent.light',
   dark: 'mako.accent.dark',
 });
-const DEFAULT_ACCENT = 'tiffany';
+const DEFAULT_ACCENT = 'laser';
 const themeValues = new Set(['auto', 'light', 'dark']);
 const lightSchemeQuery = '(prefers-color-scheme: light)';
 
 export const ACCENT_OPTIONS = Object.freeze([
-  { value: 'tiffany', label: '蒂芙尼蓝 · 默认' },
+  { value: 'laser', label: '蓝紫激光渐变 · 默认' },
+  { value: 'gradient', label: '蓝紫红激光渐变' },
+  { value: 'lavender', label: '柔紫' },
+  { value: 'tiffany', label: '蒂芙尼蓝' },
   { value: 'orange', label: '亮暖橙' },
   { value: 'apricot', label: '透亮杏橙' },
   { value: 'yellow', label: '琥珀黄' },
