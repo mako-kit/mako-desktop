@@ -499,6 +499,10 @@ select {
   font-size: 10px;
 }
 
+.artifact-open {
+  margin-top: 8px;
+}
+
 .streaming-cursor {
   display: inline-block;
   width: 0.48em;
@@ -692,20 +696,63 @@ select {
   color: var(--danger);
 }
 
-.event-action,
-.event-result {
-  background: var(--event-subtle-bg);
+.generation-process {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
-.event-action[data-tool-type='write'],
-.event-action[data-tool-type='network'],
-.event-action[data-tool-type='exec'],
+.generation-process > summary,
+.tool-row > summary {
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.generation-process > summary span {
+  margin-inline-start: 6px;
+}
+
+.tool-row {
+  min-width: 0;
+  margin-inline-start: 5px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.tool-row > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.tool-row-label::before {
+  content: '▸';
+  margin-inline-end: 6px;
+}
+
+.tool-row[open] .tool-row-label::before {
+  content: '▾';
+}
+
+.tool-row-target {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-row[data-result='error'] .tool-row-status {
+  color: var(--danger);
+}
+
+.tool-row .event-code {
+  margin: 4px 0 8px;
+}
+
 .event-confirm[data-tool-type='write'],
 .event-confirm[data-tool-type='network'],
-.event-confirm[data-tool-type='exec'],
-.event-result[data-tool-type='write'],
-.event-result[data-tool-type='network'],
-.event-result[data-tool-type='exec'] {
+.event-confirm[data-tool-type='exec'] {
   border-left: 3px solid var(--external-effect);
 }
 
@@ -739,6 +786,8 @@ select {
 }
 
 .tool-target {
+  max-height: 4.5em;
+  overflow: auto;
   overflow-wrap: anywhere;
   color: var(--text);
   font-family: 'Source Code Pro', 'SFMono-Regular', Consolas, monospace;
@@ -749,6 +798,12 @@ select {
   margin: 10px 0 0;
   color: var(--text);
   font-size: 12px;
+}
+
+.confirm-target {
+  max-height: 6em;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .confirm-facts {
@@ -770,6 +825,8 @@ select {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+  max-height: 6em;
+  overflow: auto;
 }
 
 .event-done {

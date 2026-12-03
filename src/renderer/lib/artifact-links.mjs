@@ -21,6 +21,16 @@ const MODEL_EXTENSIONS = new Set([
 
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/giu;
 
+export function externalArtifactUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function trimMarkdownPunctuation(raw) {
   let value = raw;
   while (/[.,;:!?]$/u.test(value)) value = value.slice(0, -1);

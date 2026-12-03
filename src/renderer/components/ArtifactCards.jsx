@@ -1,4 +1,4 @@
-import { artifactLinks } from '../lib/artifact-links.mjs';
+import { artifactLinks, externalArtifactUrl } from '../lib/artifact-links.mjs';
 
 function ArtifactIcon({ kind }) {
   if (kind === 'image') {
@@ -38,6 +38,15 @@ export default function ArtifactCards({ text }) {
                 ? '远程图像链接；未在应用内下载'
                 : '外部模型文件；未在应用内伪装预览'}
             </small>
+            {externalArtifactUrl(artifact.url) ? (
+              <button
+                type="button"
+                className="button artifact-open"
+                onClick={() => window.mako.openArtifact(artifact.url)}
+              >
+                打开产物
+              </button>
+            ) : null}
           </div>
         </article>
       ))}

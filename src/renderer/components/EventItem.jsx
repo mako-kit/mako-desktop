@@ -43,6 +43,37 @@ function ToolMeta({ item }) {
   );
 }
 
+function ToolRow({ item, result }) {
+  const outcome = result || (item.kind === 'result' ? item : null);
+  const status = outcome
+    ? (outcome.isError ? '执行失败' : '执行成功')
+    : decisionLabels[item.decision] || hostToolStateLabels[item.hostState] || '已请求';
+  const detail = {
+    工具: item.tool,
+    调用编号: item.callId,
+    参数: item.args,
+    审批: decisionLabels[item.decision],
+    摘要: outcome?.summary,
+    结果: outcome?.fullResult ?? item.hostResult,
+    原因: outcome?.isError ? errorReasonLabel(outcome.errorReason) || '未提供结构化错误原因' : undefined,
+  };
+  return (
+    <details
+      className={outcome ? 'tool-row event-result' : 'tool-row event-action'}
+      data-call-id={item.callId}
+      data-tool-type={item.toolType}
+      data-result={outcome ? (outcome.isError ? 'error' : 'ok') : undefined}
+    >
+      <summary>
+        <span className="tool-row-label">{item.toolTypeLabel || '工具'}</span>
+        <code className="tool-row-target">{item.target || item.tool || item.callId}</code>
+        <span className="tool-row-status">{status}</span>
+      </summary>
+      <pre className="event-code">{formatArgs(detail)}</pre>
+    </details>
+  );
+}
+
 function ConfirmationFacts({ item }) {
   const args = item.args || {};
   if (item.toolType === 'exec') {
@@ -66,6 +97,7 @@ function ConfirmationFacts({ item }) {
 
 export default function EventItem({
   item,
+  result,
   canConfirm,
   onDecide,
   approvalModeLabel = '',
@@ -103,19 +135,12 @@ export default function EventItem({
     );
   }
 
-  if (item.kind === 'action') {
-    return (
-      <article className="event event-action" data-call-id={item.callId} data-tool-type={item.toolType}>
-        <EventLabel>工具请求</EventLabel>
-        <div className="event-title">{item.tool}</div>
-        <ToolMeta item={item} />
-        <ArgsBlock args={item.args} />
-      </article>
-    );
+  if (item.kind === 'action' || item.kind === 'result' ||
+      (item.kind === 'confirm' && (item.disabled || item.decision || result))) {
+    return <ToolRow item={item} result={result} />;
   }
 
   if (item.kind === 'confirm') {
-    const disabled = item.disabled === true || !canConfirm;
     return (
       <article className="event event-confirm" data-call-id={item.callId} data-tool-type={item.toolType}>
         <EventLabel>
@@ -125,65 +150,26 @@ export default function EventItem({
         <ToolMeta item={item} />
         <ConfirmationFacts item={item} />
         <ArgsBlock args={item.args} label="完整参数" />
-        <div className="event-meta">call_id：{item.callId}</div>
-        {item.decision ? (
-          <div className="confirm-decision" data-decision={item.decision}>
-            {decisionLabels[item.decision] || item.decision}
-          </div>
-        ) : (
-          <div className="confirm-actions">
-            <button
-              className="button primary"
-              type="button"
-              data-confirm="approve"
-              disabled={disabled}
-              onClick={() => onDecide(item.callId, 'approve')}
-            >
-              批准
-            </button>
-            <button
-              className="button danger"
-              type="button"
-              data-confirm="reject"
-              disabled={disabled}
-              onClick={() => onDecide(item.callId, 'reject')}
-            >
-              拒绝
-            </button>
-          </div>
-        )}
-      </article>
-    );
-  }
-
-  if (item.kind === 'result') {
-    const className = item.isError ? 'event event-result event-error' : 'event event-result';
-    const hasErrorReason =
-      Object.prototype.hasOwnProperty.call(item, 'errorReason') &&
-      item.errorReason !== undefined &&
-      item.errorReason !== null;
-    return (
-      <article
-        className={className}
-        data-call-id={item.callId}
-        data-result={item.isError ? 'error' : 'ok'}
-        data-tool-type={item.toolType}
-      >
-        <EventLabel>
-          {item.isError ? '执行失败' : '执行成功'}
-          {item.tool ? <span className="event-meta"> · {item.tool}</span> : null}
-        </EventLabel>
-        <ToolMeta item={{ ...item, hostState: item.fullResult ? 'completed' : undefined }} />
-        <div className="event-body">{item.summary}</div>
-        {item.fullResult ? <ArgsBlock args={item.fullResult} label="完整结果" /> : null}
-        {item.isError && hasErrorReason ? (
-          <div className="error-detail">
-            <span>原因：{errorReasonLabel(item.errorReason) || '未知原因'}</span>
-          </div>
-        ) : null}
-        {item.isError && !hasErrorReason ? (
-          <div className="event-hint">core 版本过旧，缺少结构化错误原因</div>
-        ) : null}
+        <div className="confirm-actions">
+          <button
+            className="button primary"
+            type="button"
+            data-confirm="approve"
+            disabled={!canConfirm}
+            onClick={() => onDecide(item, 'approve')}
+          >
+            批准
+          </button>
+          <button
+            className="button danger"
+            type="button"
+            data-confirm="reject"
+            disabled={!canConfirm}
+            onClick={() => onDecide(item, 'reject')}
+          >
+            拒绝
+          </button>
+        </div>
       </article>
     );
   }

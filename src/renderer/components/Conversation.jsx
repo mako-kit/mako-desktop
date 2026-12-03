@@ -1,5 +1,6 @@
 import EventItem from './EventItem.jsx';
 import MarkdownBody from './MarkdownBody.jsx';
+import { conversationRows } from '../state/conversation.mjs';
 
 export default function Conversation({
   items,
@@ -7,6 +8,7 @@ export default function Conversation({
   loading,
   emptyStateDismissed,
   canConfirm,
+  processActive,
   onDecide,
   conversationRef,
   approvalModeLabel = '',
@@ -15,6 +17,21 @@ export default function Conversation({
   retryPending = false,
   retryUnavailable = false,
 }) {
+  const rows = conversationRows(items, processActive);
+  const renderItem = (item, result) => (
+    <EventItem
+      key={item.id}
+      item={item}
+      result={result}
+      canConfirm={canConfirm}
+      onDecide={onDecide}
+      approvalModeLabel={approvalModeLabel}
+      onConfigure={onConfigure}
+      onRetry={onRetry}
+      retryPending={retryPending}
+      retryUnavailable={retryUnavailable}
+    />
+  );
   return (
     <main
       id="conversation"
@@ -31,19 +48,20 @@ export default function Conversation({
         </div>
       ) : null}
 
-      {items.map((item) => (
-        <EventItem
-          key={item.id}
-          item={item}
-          canConfirm={canConfirm}
-          onDecide={onDecide}
-          approvalModeLabel={approvalModeLabel}
-          onConfigure={onConfigure}
-          onRetry={onRetry}
-          retryPending={retryPending}
-          retryUnavailable={retryUnavailable}
-        />
-      ))}
+      {rows.map((row) => {
+        if (row.kind !== 'process') return renderItem(row);
+        const calls = row.calls.map(({ item, result }) => renderItem(item, result));
+        return row.closed ? (
+          <details className="generation-process" key={row.id}>
+            <summary>生成过程 <span>{row.calls.length} 项</span></summary>
+            {calls}
+          </details>
+        ) : (
+          <section className="generation-process" aria-label="生成过程" key={row.id}>
+            {calls}
+          </section>
+        );
+      })}
 
       {streaming.text ? (
         <article className="event event-assistant streaming" aria-label="正在生成回复">

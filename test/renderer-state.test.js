@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 
 let conversationReducer;
 let initialConversationState;
+let conversationRows;
 let errors;
 
 test.before(async () => {
@@ -15,6 +16,7 @@ test.before(async () => {
   );
   conversationReducer = module.conversationReducer;
   initialConversationState = module.initialConversationState;
+  conversationRows = module.conversationRows;
   errors = await import(
     pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'lib', 'errors.mjs')).href
   );
@@ -27,6 +29,52 @@ function reduce(actions) {
 function event(type, body) {
   return { type: 'event', envelope: { event: { type, ...body } } };
 }
+
+test('active tool rows include inline approval and close independently of prose and artifacts', () => {
+  const actions = [
+    { type: 'state', state: { phase: 'running' } },
+    event('action_request', { call_id: 'write', tool: 'write_file', args: { path: 'a' } }),
+    event('need_confirm', { call_id: 'write', tool: 'write_file', args: { path: 'a' } }),
+  ];
+  const active = conversationRows(reduce(actions).items, true);
+  assert.equal(active[0].closed, false);
+  assert.equal(active[0].calls[0].item.kind, 'confirm');
+  const link = '[产物](https://example.test/mesh.glb)';
+  const finished = reduce([
+    ...actions,
+    { type: 'decide', callId: 'write', decision: 'approve' },
+    event('action_result', { call_id: 'write', summary: 'saved' }),
+    event('model_usage', { state: 'completed' }),
+    event('text', { text: link }),
+    event('done', { answer: link, turns: 1 }),
+  ]);
+  const [group, answer, done] = conversationRows(finished.items, true);
+  assert.equal(group.closed, true);
+  assert.equal(group.calls.length, 1);
+  assert.equal(group.calls[0].result.summary, 'saved');
+  assert.equal(answer.text, link);
+  assert.equal(done.kind, 'done');
+});
+
+test('reused call IDs are scoped to the Core run in the process view', () => {
+  const call = (runId, type, fields) => ({
+    type: 'event',
+    envelope: { run_id: runId, event: { type, call_id: 'same', ...fields } },
+  });
+  const state = reduce([
+    { type: 'state', state: { phase: 'running' } },
+    call('first', 'need_confirm', { tool: 'write_file', args: { path: 'first' } }),
+    { type: 'decide', runId: 'first', callId: 'same', decision: 'reject' },
+    call('first', 'action_result', { summary: 'rejected', is_error: true }),
+    event('done', { turns: 1 }),
+    call('second', 'need_confirm', { tool: 'write_file', args: { path: 'second' } }),
+    { type: 'decide', runId: 'first', callId: 'same', decision: 'reject' },
+  ]);
+  const [first, , second] = conversationRows(state.items, true);
+  assert.equal(first.calls[0].result.summary, 'rejected');
+  assert.equal(second.calls[0].item.disabled, false);
+  assert.equal(second.calls[0].item.target, 'second');
+});
 
 test('action_request and need_confirm merge into one confirm card', () => {
   let state = reduce([

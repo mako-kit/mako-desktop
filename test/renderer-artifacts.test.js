@@ -6,9 +6,10 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 let artifactLinks;
+let externalArtifactUrl;
 
 test.before(async () => {
-  ({ artifactLinks } = await import(
+  ({ artifactLinks, externalArtifactUrl } = await import(
     pathToFileURL(
       path.join(__dirname, '..', 'src', 'renderer', 'lib', 'artifact-links.mjs'),
     ).href
@@ -54,4 +55,12 @@ test('bare image links are de-duplicated and ordinary links are left as text', (
 test('unknown response text never becomes a guessed artifact', () => {
   assert.deepEqual(artifactLinks('Meshy job complete: https://example.com/result/123'), []);
   assert.deepEqual(artifactLinks('data:image/png;base64,AAAA'), []);
+});
+
+test('the external artifact action only accepts HTTPS URLs without userinfo', () => {
+  assert.equal(externalArtifactUrl('https://example.test/mesh.glb'), 'https://example.test/mesh.glb');
+  for (const url of ['https://user:pass@example.test/mesh.glb', 'http://example.test/mesh.glb',
+    'file:///tmp/mesh.glb', 'data:text/plain,example', 'app:example']) {
+    assert.equal(externalArtifactUrl(url), null);
+  }
 });

@@ -18,9 +18,10 @@ const { defaultConfigPath, loadConfig } = require('../config');
 const { createCredentials } = require('../credentials');
 const { IMAGE_EXTENSIONS, ImageTokens } = require('../images');
 const { RuntimeController, RUNTIME_STATES } = require('../runtime');
-const { resolveCoreLibrary } = require('../runtime-paths');
+const { defaultDevRoots, inspectCoreLibrary, resolveCoreLibrary } = require('../runtime-paths');
 const { SessionManager } = require('../session-manager');
 const { SessionRegistry } = require('../session-registry');
+const { artifactLinks, externalArtifactUrl } = require('../renderer/lib/artifact-links.mjs');
 
 let window = null;
 let controller = null;
@@ -28,12 +29,22 @@ const imageTokens = new ImageTokens();
 let rendererReady = false;
 let shuttingDown = false;
 const pendingMessages = [];
+const openableArtifacts = new Set();
 const sidebarBackground = Object.freeze({
   dark: '#22282b',
   light: '#ffffff',
 });
 
 function post(message) {
+  if (message.type === 'session-switched') openableArtifacts.clear();
+  if (message.type === 'event') {
+    const event = message.envelope?.event;
+    const text = event?.type === 'text' ? event.text : event?.type === 'done' ? event.answer : '';
+    for (const artifact of artifactLinks(text)) {
+      const url = externalArtifactUrl(artifact.url);
+      if (url) openableArtifacts.add(url);
+    }
+  }
   if (rendererReady && window && !window.isDestroyed()) {
     window.webContents.send('mako:message', message);
   } else {
@@ -63,7 +74,19 @@ function requireSession() {
 }
 
 function runtimeSearch() {
-  return { resourcesPath: app.isPackaged ? process.resourcesPath : null };
+  if (app.isPackaged) return { resourcesPath: process.resourcesPath };
+  return { devRoots: defaultDevRoots({ cwd: app.getAppPath() }) };
+}
+
+function loadDesktopCore({ libraryPath }) {
+  const core = inspectCoreLibrary(libraryPath, runtimeSearch());
+  try {
+    const binding = createBinding({ libraryPath: core.path });
+    console.info('[mako] Core loaded', JSON.stringify(core));
+    return binding;
+  } catch (err) {
+    throw new Error(`无法加载 Core ${core.path}：${err.message}`);
+  }
 }
 
 function createRuntimeController() {
@@ -73,7 +96,7 @@ function createRuntimeController() {
     configPath: defaultConfigPath(userDataDir),
     credentials: createCredentials({ userDataDir, safeStorage }),
     loadConfig,
-    createBinding,
+    createBinding: loadDesktopCore,
     SessionManager,
     SessionRegistry,
     resolveCoreLibrary,
@@ -156,6 +179,12 @@ function registerIpc() {
   handle('mako:pick-images', () => pickImages());
   handle('mako:discard-image', (token) => {
     imageTokens.discard(token);
+    return { ok: true };
+  });
+  handle('mako:open-artifact', async (url) => {
+    const target = externalArtifactUrl(url);
+    if (!target || !openableArtifacts.has(target)) throw new Error('无法打开此产物链接');
+    await shell.openExternal(target);
     return { ok: true };
   });
   handle('mako:capabilities-get', () => capabilitiesView());
@@ -321,9 +350,17 @@ function quitAfterCleanup() {
     .finally(() => app.quit());
 }
 
-const singleInstanceAcquired = app.requestSingleInstanceLock();
-
-if (!singleInstanceAcquired) {
+if (process.argv.includes('--check-core')) {
+  try {
+    const library = resolveCoreLibrary(runtimeSearch());
+    if (!library.path) throw new Error(`找不到 libmako_core；已尝试：${library.tried.join('、')}`);
+    loadDesktopCore({ libraryPath: library.path });
+    app.exit(0);
+  } catch (err) {
+    console.error('[mako] Core check failed', err.message);
+    app.exit(1);
+  }
+} else if (!app.requestSingleInstanceLock()) {
   console.warn(
     '[mako] 已有实例正在运行；已请求激活现有窗口。若要运行当前代码，请先退出已有实例后重试。',
   );

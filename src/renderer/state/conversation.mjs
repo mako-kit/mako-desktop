@@ -76,11 +76,51 @@ function clearStreaming(state) {
   return { ...state, streaming: EMPTY_STREAMING };
 }
 
+function findCall(items, callId, runId) {
+  return items.findLastIndex((item) =>
+    (item.kind === 'action' || item.kind === 'confirm') &&
+    item.callId === callId && (item.runId == null || runId == null || item.runId === runId),
+  );
+}
+
+export function conversationRows(items, active) {
+  const rows = [];
+  const calls = new Map();
+  let group;
+  for (const item of items) {
+    if (item.kind === 'action' || item.kind === 'confirm' || item.kind === 'result') {
+      const call = item.kind === 'result' ? calls.get(item.sourceId) : null;
+      if (call) {
+        call.result = item;
+        continue;
+      }
+      if (!group) {
+        group = { id: item.id, kind: 'process', closed: false, calls: [] };
+        rows.push(group);
+      }
+      const row = { item };
+      group.calls.push(row);
+      if (item.kind !== 'result') calls.set(item.id, row);
+      continue;
+    }
+    if (group && (item.kind === 'done' || item.kind === 'error' ||
+      (item.kind === 'user' && item.steer !== 'injected'))) {
+      group.closed = true;
+      group = undefined;
+    }
+    rows.push(item);
+  }
+  if (group && !active) group.closed = true;
+  return rows;
+}
+
 function handleEvent(state, envelope) {
   const event = envelope && envelope.event;
   if (!event || !event.type) {
     return appendItem(state, { kind: 'notice', message: '收到无法识别的事件' });
   }
+
+  if (event.type === 'model_route' || event.type === 'model_usage') return state;
 
   if (event.type === 'text_delta') {
     const runId = envelope.run_id ?? state.streaming.runId;
@@ -108,16 +148,15 @@ function handleEvent(state, envelope) {
 
   if (event.type === 'action_request') {
     const presentation = presentTool(text(event.tool), event.args);
-    const index = state.items.findIndex(
-      (item) =>
-        item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
-    );
+    const runId = envelope.run_id;
+    const index = findCall(state.items, event.call_id, runId);
     if (index >= 0) {
       const existing = state.items[index];
       return {
         ...state,
         items: replaceItem(state.items, index, {
           ...existing,
+          runId: runId ?? existing.runId,
           tool: text(event.tool),
           args: event.args,
           ...presentation,
@@ -130,6 +169,7 @@ function handleEvent(state, envelope) {
     return {
       ...appendItem(state, {
         kind: 'action',
+        runId,
         callId: event.call_id,
         tool: text(event.tool),
         args: event.args,
@@ -142,10 +182,8 @@ function handleEvent(state, envelope) {
 
   if (event.type === 'need_confirm') {
     const presentation = presentTool(text(event.tool), event.args);
-    const index = state.items.findIndex(
-      (item) =>
-        item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
-    );
+    const runId = envelope.run_id;
+    const index = findCall(state.items, event.call_id, runId);
     if (index >= 0) {
       const existing = state.items[index];
       return {
@@ -153,6 +191,7 @@ function handleEvent(state, envelope) {
         items: replaceItem(state.items, index, {
           ...existing,
           kind: 'confirm',
+          runId: runId ?? existing.runId,
           tool: text(event.tool),
           args: event.args,
           ...presentation,
@@ -166,6 +205,7 @@ function handleEvent(state, envelope) {
     return {
       ...appendItem(state, {
         kind: 'confirm',
+        runId,
         callId: event.call_id,
         tool: text(event.tool),
         args: event.args,
@@ -178,11 +218,11 @@ function handleEvent(state, envelope) {
   }
 
   if (event.type === 'action_result') {
-    const source = state.items.find(
-      (item) => item.callId === event.call_id && (item.kind === 'action' || item.kind === 'confirm'),
-    );
+    const index = findCall(state.items, event.call_id, envelope.run_id);
+    const source = state.items[index];
     const result = {
       kind: 'result',
+      sourceId: source?.id,
       callId: event.call_id,
       tool: source ? source.tool : '',
       isError: Boolean(event.is_error),
@@ -292,14 +332,12 @@ export function conversationReducer(state, action) {
       return handleEvent(state, action.envelope);
     case 'host-tool-state': {
       const update = action.state || {};
-      const index = state.items.findIndex(
-        (item) =>
-          item.callId === update.call_id && (item.kind === 'action' || item.kind === 'confirm'),
-      );
+      const index = findCall(state.items, update.call_id, update.run_id);
       const presentation = presentTool(update.tool, update.arguments);
       if (index < 0) {
         return appendItem(state, {
           kind: 'action',
+          runId: update.run_id,
           callId: update.call_id,
           tool: text(update.tool),
           args: update.arguments,
@@ -314,6 +352,7 @@ export function conversationReducer(state, action) {
         items: replaceItem(state.items, index, {
           ...existing,
           ...presentation,
+          runId: update.run_id ?? existing.runId,
           hostState: update.state,
           requestId: update.request_id,
           ...(hasOwn(update, 'result') ? { hostResult: update.result } : {}),
@@ -366,7 +405,8 @@ export function conversationReducer(state, action) {
       return {
         ...state,
         items: state.items.map((item) =>
-          item.kind === 'confirm' && item.callId === action.callId
+          item.kind === 'confirm' && item.callId === action.callId &&
+            (action.runId === undefined ? !item.disabled : item.runId === action.runId)
             ? { ...item, disabled: true, ...(action.decision ? { decision: action.decision } : {}) }
             : item,
         ),

@@ -131,6 +131,7 @@ const PRELOAD_INVOKE_CHANNELS = [
   'mako:cancel-queued',
   'mako:pick-images',
   'mako:discard-image',
+  'mako:open-artifact',
   'mako:capabilities-get',
   'mako:capabilities-set',
   'mako:model-access-get',

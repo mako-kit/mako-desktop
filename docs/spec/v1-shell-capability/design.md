@@ -12,7 +12,7 @@
 | `src/session-manager.js` | 持有 registry + 唯一活动 `Session`；切换/新建/重配；把会话列表推给 renderer | 新增 |
 | `src/config.js` | 读共享配置；`toCoreConfig` 过滤/剥除 `enabled`；能力写回 | 扩展 |
 | `src/capabilities.js` | 从配置导出“能力视图”（MCP/skill 列表，env 只给变量名）与开关写回 | 新增 |
-| `src/runtime-paths.js` | dylib / worker 路径解析（env → resources → dev） | 新增 |
+| `src/runtime-paths.js` | Core 动态库定位与交付清单校验 | 宿主 |
 | `src/main/index.js` | IPC 注册、窗口、启动自检、把 manager 事件转发给 renderer | 改：瘦身为编排 |
 | `src/preload/index.js` | `window.mako` 合约 | 扩展（architecture 测试同步更新合约） |
 
@@ -81,16 +81,18 @@ queueSnapshot()    → [{ id: string, goal }]   // id 转字符串，避免 u64 
 - 决定后卡片 `decision: 'approve' | 'reject'` 由 renderer 本地标记（纯显示状态）。
 - approval_mode 存 registry 条目；`toCoreConfig` 优先取会话值，否则共享配置 `approval_mode`，否则不传（core 默认 on-request）。
 
-## 6. 结果卡与诊断（R5、R7）
-- reducer：`action_result` 按 `call_id` 查找已有 action/confirm 项取工具名；失败卡样式 `event-error`。
-- `runtime-paths.js`：
+## 6. 生成过程与 Core 诊断（R5、R7）
+
+- 工具请求、就地审批与结果按 Core 的 `run_id` 和 `call_id` 关联。回合结束后，工具行收进默认折叠的「生成过程」。回复和产物在正文区，长参数与结果可按行展开。HTTPS 产物可由用户点击打开，主进程校验链接来自当前会话的已识别产物。
+- 默认开发路径为应用仓旁的 `mako-core/target/release/`。打包态从 `Resources/mako/` 查找库和同目录的 `manifest.json`。两种模式均可用 `MAKO_CORE_LIB` 与 `MAKO_CORE_MANIFEST` 显式指定同批制品。
+- 启动时校验清单的目标架构、文件大小与 SHA-256，加载成功后日志提供实际路径、哈希和清单里的源码提交。无清单的本地开发库会记录路径和哈希，源码提交显示为 `null`。
+- 从 Desktop 仓运行 `npm run build` 后，可用下面的命令自检。已打包的应用也支持以 `--check-core` 无窗口自检。
+
+  ```sh
+  MAKO_CORE_LIB=/path/to/delivery/macos/arm64/libmako_core.dylib \
+  MAKO_CORE_MANIFEST=/path/to/delivery/manifest.json \
+  ./node_modules/.bin/electron . --check-core
   ```
-  resolveCoreLibrary({ env, resourcesPath, devRoots, platform, exists }) → { path, tried[] }
-  resolveWorker(同上)                                                   → { path, tried[] }
-  ```
-  `exists` 可注入（测试）；`devRoots` 为 `[cwd/../mako-core/target/release, __dirname/../../mako-core/target/release]`。
-- main 启动：库解析失败 → fatal（列出 tried）；worker 缺失 → 推 `{type:'diagnostic', code:'worker-missing', message, tried}`，renderer 顶部横幅常驻；`worker_path` 仍传解析结果（缺失时不传，由 core 走自身默认查找）。
-- 失败卡附加提示：仅当 diagnostics 含 `worker-missing` 时显示（不解析 summary）。
 
 ## 7. 能力管理（R6）
 - `capabilities.js`：

@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld(
     cancelQueued: (id) => ipcRenderer.invoke('mako:cancel-queued', id),
     pickImages: () => ipcRenderer.invoke('mako:pick-images'),
     discardImage: (token) => ipcRenderer.invoke('mako:discard-image', token),
+    openArtifact: (url) => ipcRenderer.invoke('mako:open-artifact', url),
     getCapabilities: () => ipcRenderer.invoke('mako:capabilities-get'),
     setCapabilityEnabled: (target, enabled) => ipcRenderer.invoke('mako:capabilities-set', target, enabled),
     getModelAccess: () => ipcRenderer.invoke('mako:model-access-get'),

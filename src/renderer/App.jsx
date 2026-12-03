@@ -304,21 +304,22 @@ export default function App({ initialTheme }) {
       });
   }
 
-  function decide(callId, decision) {
-    if (decidedRef.current.has(callId)) {
+  async function decide({ id, runId, callId }, decision) {
+    if (decidedRef.current.has(id)) {
       return;
     }
-    decidedRef.current.add(callId);
-    dispatch({ type: 'decide', callId, decision });
-    dispatch({ type: 'loading', label: '思考中…' });
-    let request;
+    decidedRef.current.add(id);
     try {
-      request = Promise.resolve(window.mako.decide(callId, decision));
+      const result = await window.mako.decide(callId, decision);
+      if (result?.ok === false) {
+        decidedRef.current.delete(id);
+        return;
+      }
+      dispatch({ type: 'decide', callId, runId, decision });
     } catch (err) {
+      decidedRef.current.delete(id);
       appendNotice(errorMessage(err));
-      return;
     }
-    request.catch((err) => appendNotice(errorMessage(err)));
   }
 
   async function retryModel() {
@@ -414,6 +415,7 @@ export default function App({ initialTheme }) {
             loading={loading}
             emptyStateDismissed={emptyStateDismissed || Boolean(startupIssue)}
             canConfirm={phase === 'running'}
+            processActive={busy}
             onDecide={decide}
             approvalModeLabel={approvalModeLabels[sessions.active?.effectiveApprovalMode] || ''}
             conversationRef={conversationRef}
